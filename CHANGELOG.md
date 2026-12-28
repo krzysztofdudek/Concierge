@@ -21,10 +21,6 @@
 - The page of `call(url, { like, page })` is opened in a tab of its own and left the moment its request is heard, before it has loaded. So it has less time to mark something as read. The script's `page` does not show it.
 - `call` with `like` checks every step of a redirect before the copied headers go along. A step to a site that neither sent them nor is in `to`, or down to `http`, goes without them. While it asks, a service worker of the site is passed by.
 
-### Fixed
-
-- Since 0.1.0 a header that `call` had copied with `like` could follow a redirect to another site, when it was not `Authorization`. Now it cannot.
-
 ## 0.3.0 (2026-12-28)
 
 ### For the agent that updates
