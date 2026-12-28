@@ -8,8 +8,9 @@ import type { Site } from './browser/site.ts';
 export type SimTab = { owner: number; address: string; signIn: boolean; of?: number };
 export type SimBrowser = { pid: number; profile: string; window: boolean; alive: boolean; tabs: SimTab[]; silent?: boolean; language?: string };
 export type SimProfile = { cookies: Map<string, string>; state: BrowserState | null; unsigned?: boolean; link?: string };
-export type Script = { about: string | null; outside?: boolean; run(tools: Record<string, unknown>): unknown };
-export type Reached = { method: string; address: string; command: number };
+type Half = (tools: Record<string, unknown>) => unknown;
+export type Script = { about: string | null; outside?: boolean; run(tools: Record<string, unknown>): unknown; writer?: { plan: Half; change: Half } };
+export type Reached = { method: string; address: string; command: number; navigation?: boolean; direct?: boolean; body?: string };
 /** A question of a command itself, from `call` or for a file, with what the site said about the next one. */
 export type Question = { command: number; site: string; at: number; answered?: number; notBefore?: number };
 export type Place = Ticket & { id: number };
@@ -38,6 +39,15 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     held: new Map<string, number>(),
     results: new Map<string, Map<string, string | Uint8Array>>(),
     scripts: new Map<string, Script>(),
+    /** What the scripts of a profile kept, by script and part. */
+    memory: new Map<string, Map<string, string>>(),
+    /** Files of the person, by their path. */
+    files: new Map<string, string>(),
+    /** What the schedules keep, the alarms that were started, and how the alarm command ends. */
+    schedules: null as string | null,
+    told: [] as string[][],
+    foldersMade: 0,
+    alarmEnds: 0,
     /** The folders that are a profile's alone, by their path. */
     scriptFolders: new Map<string, Map<string, Script>>(),
     reached: [] as Reached[],
@@ -81,6 +91,8 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     questions: [] as Question[],
     /** How often each page that says to wait was asked. */
     visits: new Map<string, number>(),
+    renamed: new Map<number, string>(),
+    put: [] as { name: string; bytes: number }[],
     /** The commands that only wait for time to pass, and until when. */
     sleepers: new Map<number, number>(),
     fellAsleep: new Set<() => void>(),
@@ -104,6 +116,10 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     writes: [] as { pid: number; what: string; profile: string }[],
     /** Operations that fail once, as a defect would make them. */
     faults: new Set<string>(),
+    /** Operations that fail every time, as on a full disk. */
+    full: new Set<string>(),
+    /** The notes of the schedules that were put aside. */
+    aside_notes: [] as string[],
     /** As on a Mac: a browser with a window stays when its last tab is closed. */
     keepsWindowless: false,
     /** Who took a turn and has not given it back, followed apart from who the queue says holds it. */
@@ -131,7 +147,7 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
       while (computer.asleep) await waiting.promise;
       if (operation) await made.pace.take(operation);
       if (dead.has(pid)) await never();
-      if (operation && computer.faults.delete(operation)) throw fault(`${operation} broke`);
+      if (operation && (computer.full.has(operation) || computer.faults.delete(operation))) throw fault(`${operation} broke`);
     },
     holds(pid: number, profile: string) {
       return computer.queues.get(profile)?.some((one) => one.id === computer.held.get(profile) && one.pid === pid) ?? false;

@@ -34,6 +34,8 @@ export type Program = {
   /** The commands that were started here and still run. Only after `claim`, so none is another `serve`'s. */
   left(): Promise<Running[]>;
   start(args: string[], heard: (to: 'out' | 'err', line: string) => void): Running;
+  /** Starts a command of the person that lives on by itself, and says how it ended. */
+  tell(command: readonly string[]): Promise<number>;
   /** The folders of this computer that nothing said to another one names. */
   places: { home: string; user: string };
 };

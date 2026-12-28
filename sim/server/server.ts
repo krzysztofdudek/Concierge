@@ -13,6 +13,7 @@ const listen = (server: Server) => new Promise<string>((done) => server.listen(0
 export async function serve({ site }: Pick<typeof village, 'site'>, { slow = async () => {} }: { slow?: () => Promise<void> } = {}) {
   const hits: Hit[] = [];
   const visits = new Map<string, number>();
+  const changed = { renamed: new Map<number, string>(), put: [] as { name: string; bytes: number }[] };
   const elsewhereHits: Hit[] = [];
   const read = (seen: Hit[], reply: (hit: Hit) => { status: number; headers: Record<string, string>; body: string }) =>
     createServer((request, response) => {
@@ -37,7 +38,7 @@ export async function serve({ site }: Pick<typeof village, 'site'>, { slow = asy
     if (url.pathname === '/service-worker.js') {
       return { status: 200, headers: { 'content-type': 'text/javascript' }, body: "onmessage = (e) => fetch(e.data).catch(() => {}).then(() => e.source.postMessage('asked'));\n" };
     }
-    const out = answer(site, hit, { now: moment(), visits });
+    const out = answer(site, hit, { now: moment(), visits, ...changed });
     return { ...out, body: out.page ? render(out.page, out.member, url.pathname) : out.body };
   });
   const other = read(elsewhereHits, () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }));

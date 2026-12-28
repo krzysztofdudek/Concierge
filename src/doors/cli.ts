@@ -25,13 +25,18 @@ const HELP = `concierge: a signed-in browser for pages that have no API
   ask [<profile>] <page> <address> ask one address of the page's API, once, from inside that page
       [--like <text>] [--click <text>] [--reads <text>] [--out <folder>]
   run [<profile>] <script> [--<name> <value>] [--out <folder>] [--most <calls>]
+  write [<profile>] <script> [--<name> <value>] [--out <folder>] [--most <calls>]
+                                   plan a change of a page: prints what it would do and changes nothing
+  write --yes <folder>             do that plan, after the person's yes to exactly it; a plan works once
   scripts [<profile>]              the learned scripts of a profile, each with its page and what it does
   turns [<profile>]                who has the browser and who waits
   close [<profile>] | --all        end the browser of a profile, or of all profiles
   forget <profile> [--yes]         delete a profile with all its sign-ins; without --yes it only says so
   status                           whether Concierge works, and how it stands with the other computers; asks no
-                                   page and changes nothing
-  serve                            serve the computers that config.json names; runs until it is stopped
+                                   page and changes nothing. After each profile: "signed in once" or "nobody signed
+                                   in yet"; whether a sign-in still holds, only "check" says
+  schedules [resume <profile>]     the scripts that run by themselves; resume lets those go on that rest
+  serve                            serve the computers that config.json names and run its schedules, until stopped
   listen                           what "serve" starts over ssh on such a computer; not for people
 
 An address begins with http:// or https://; a file of the computer is no page.
@@ -61,7 +66,10 @@ A script is a folder with script.mjs and About.md (lines "Does: ..." and "Page: 
   export default async ({ page, call, step, save, log, args }) => { ... }
   call(url, { like })   from inside the page; like = part of an address the page itself asked,
                         whose headers are copied, only for the same site
-  call(url, { method: 'POST', body, reads: true })   for an API that reads by POST
+  call(url, { method: 'POST', body, reads: true })   for an API that reads by POST; a body may be bytes
+  call(url, { like, page: '<address>' })   opens that page only when it must: the headers it sent are
+                        kept, and the next run asks with them without a page
+  memory                what the script put there the last time; kept when it ends well
   --like <text> of ask   copies the headers of a request that the page sent; without it the cookies go
                         along only to the page's own site
   call, ask and the files of look ask one site one thing at a time within one command, half a second apart
@@ -70,14 +78,27 @@ A script is a folder with script.mjs and About.md (lines "Does: ..." and "Page: 
   step()                between steps of a long script: lets a waiting command in
   save(name, data)      writes into the result folder
 
+A script that changes a page has write.mjs beside script.mjs, with two functions. "plan" only reads and
+returns { what: [sentences the person says yes to, file(path) among them], before: what stands there now }.
+"change" does it: call may send what it needs, a body may be bytes, file(path) gives the bytes of the planned
+file, done(entry) writes into done.json at once; it returns what it did. After 429 or 503 nothing that changes
+the page is sent again; a GET may be.
+
+"concierge serve" also runs learned scripts at their times. config.json names them, and the command for an alarm:
+  { "schedules": { "new-tools": { "profile": "garden", "script": "new-tools", "args": { "days": 1 },
+                                  "every": "5m", "between": "Mon-Fri 06:00-18:00" } },
+    "alarm": ["/home/you/bin/tell-an-agent"] }
+One alarm for one fault; it gets the name of the schedule and a folder as its last two words. After signed out or
+refused, the schedules of that profile that asked the same site rest until "schedules resume" or a sign-in.
+
 Files are in ~/.oma/concierge (CONCIERGE_HOME moves it). config/config.json may hold
   { "scripts": "<your folder of scripts>", "language": "pl",
     "profiles": { "<name>": { "window": true, "scripts": "<a folder for it alone>" } } }
 `;
 
-const SWITCHES: Record<string, string[]> = { look: ['html', 'picture', 'files'], forget: ['yes'], close: ['all'] };
+const SWITCHES: Record<string, string[]> = { look: ['html', 'picture', 'files'], forget: ['yes'], close: ['all'], write: ['yes'] };
 const MANY = ['click', 'reads'];
-const VALUES: Record<string, string[]> = { 'sign-in': ['wait'], check: ['wait'], look: ['click', 'reads', 'out', 'wait'], requests: ['match', 'click', 'reads', 'out', 'wait'], ask: ['like', 'click', 'reads', 'out', 'wait'], run: ['out', 'wait', 'most'], close: ['wait'], turns: [], forget: ['wait'], status: [], profiles: [], scripts: [], serve: [], listen: [] };
+const VALUES: Record<string, string[]> = { 'sign-in': ['wait'], check: ['wait'], look: ['click', 'reads', 'out', 'wait'], requests: ['match', 'click', 'reads', 'out', 'wait'], ask: ['like', 'click', 'reads', 'out', 'wait'], run: ['out', 'wait', 'most'], write: ['out', 'wait', 'most'], close: ['wait'], turns: [], forget: ['wait'], status: [], schedules: [], profiles: [], scripts: [], serve: [], listen: [] };
 
 export function parse(argv: string[]): Parsed {
   const [command, ...rest] = argv;
@@ -99,7 +120,7 @@ export function parse(argv: string[]): Parsed {
     }
     if (SWITCHES[command]?.includes(key) && !inline.length) { flags[key] = true; continue; }
     const known = VALUES[command]?.includes(key);
-    if (!known && command !== 'run') return wrong(safe`"${command}" takes no --${key}`);
+    if (!known && command !== 'run' && command !== 'write') return wrong(safe`"${command}" takes no --${key}`);
     let value = inline.length ? inline.join('=') : undefined;
     if (value === undefined && rest[i + 1] !== undefined && !rest[i + 1]?.startsWith('--')) value = rest[++i];
     if (known) {
@@ -115,14 +136,15 @@ export function parse(argv: string[]): Parsed {
   const first = words[0] ?? '';
   // An address is never a profile's name, and a single word of `run` is the script.
   const unnamed = (['sign-in', 'check', 'look', 'requests', 'ask'].includes(command) && URL.canParse(first))
-    || (command === 'run' && words.length === 1) || (['turns', 'close', 'scripts'].includes(command) && !words.length && !flags.all);
+    || (command === 'run' && words.length === 1) || (command === 'write' && !flags.yes && words.length === 1) || (['turns', 'close', 'scripts'].includes(command) && !words.length && !flags.all);
   if (unnamed) words.unshift('');
   if (flags.most !== undefined) {
     flags.most = Number(flags.most);
     if (!(Number.isInteger(flags.most) && (flags.most as number) >= 0)) return wrong(safe`--most takes a number of requests`);
   }
-  const [min, max] = { scripts: [1, 1], profiles: [0, 2], 'sign-in': [2, Infinity], check: [2, Infinity], look: [2, 2], requests: [2, 2], ask: [3, 3], run: [2, 2], turns: [1, 1], close: [1, 1], forget: [1, 1], status: [0, 0], serve: [0, 0], listen: [0, 0] }[command] as [number, number];
+  const [min, max] = { scripts: [1, 1], profiles: [0, 2], 'sign-in': [2, Infinity], check: [2, Infinity], look: [2, 2], requests: [2, 2], ask: [3, 3], run: [2, 2], write: flags.yes ? [1, 1] : [2, 2], turns: [1, 1], close: [1, 1], forget: [1, 1], status: [0, 0], schedules: [0, 2], serve: [0, 0], listen: [0, 0] }[command] as [number, number];
   if (flags.all) return words.length ? wrong(safe`"close --all" takes no profile`) : { command, name: null, words, flags, args };
+  if (command === 'write' && flags.yes && (Object.keys(args).length || flags.out !== undefined || flags.most !== undefined)) return wrong(safe`"write --yes <folder>" takes only --wait: the plan says the rest`);
   if (words.length < min || words.length > max) return wrong(safe`wrong number of words for "${command}"`);
   const urls = ['sign-in', 'check', 'look', 'requests', 'ask'].includes(command) ? words.slice(1) : [];
   for (const url of urls) if (!isWebAddress(url)) return noWebAddress(url);
@@ -140,11 +162,13 @@ function dispatch(app: App, { command, name, words, flags, args }: Exclude<Parse
     case 'ask': return app.ask(name, second, words[2] ?? '', flags);
     case 'requests': return app.requests(name, second, flags);
     case 'run': return app.run(name, second, { ...flags, args });
+    case 'write': return flags.yes ? app.confirm(first, wait) : app.write(name, second, { ...flags, args });
     case 'scripts': return app.scripts(name);
     case 'turns': return app.turns(name);
     case 'close': return flags.all ? app.closeAll(wait) : app.close(name, wait);
     case 'forget': return app.forget(first, flags);
     case 'status': return app.status();
+    case 'schedules': return !first ? app.schedules() : first === 'resume' && second ? app.resume(second) : Promise.resolve({ out: [], err: [], refusal: wrong(safe`use "schedules" or "schedules resume <profile>"`) });
     case 'serve': return app.serve();
     case 'listen': return app.listen();
     default: return Promise.resolve({ out: [asItIs(HELP)], err: [] });

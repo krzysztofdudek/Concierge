@@ -19,11 +19,17 @@ export type Route =
   | { page: Page; signedInOnly?: boolean }
   | { file: string; type: string; signedInOnly?: boolean }
   /** An answer in JSON. `needs` are headers that only the site's own page sends; `changes` marks what is no reading. */
-  | { api: unknown; needs?: Record<string, string>; echo?: boolean; changes?: boolean }
+  | { api: unknown; needs?: Record<string, string>; echo?: boolean; changes?: boolean; sets?: string }
   | { status: number }
   /** Answers `free` times, then says to wait, `times` times, and then answers again. `after` is what `Retry-After` holds: `inSeconds` makes it a date. */
   | { busy: number; times: number; free?: number; after?: string | { inSeconds: number }; api: unknown }
-  | { redirect: string };
+  | { redirect: string }
+  /** A list whose name can be changed: GET gives it, POST `{ list, name }` changes it. */
+  | { list: number }
+  /** A place for files: GET lists them, POST with `?name=` puts one there. */
+  | { place: true }
+  /** New items that come over the day, one every `every` milliseconds since midnight. */
+  | { feed: readonly string[]; every: number };
 
 export type Site = {
   account: { email: string; password: string };
@@ -41,7 +47,10 @@ const respond = (status: number, type: string, body: string, headers: Record<str
   ({ status, type, body, headers: { 'content-type': type, ...headers }, member });
 
 /** What an answer depends on besides the request: the time, and what was asked before. */
-export type Moment = { now: number; visits: Map<string, number> };
+export type Moment = { now: number; visits: Map<string, number> } & Changed;
+
+/** What people changed on the site since it was opened: the names of lists, and the files that were put there. */
+export type Changed = { renamed: Map<number, string>; put: { name: string; bytes: number }[] };
 
 export function answer(site: Site, { method, path, headers, body }: Request, moment: Moment): Response {
   const [name = '/'] = path.split('?');
@@ -64,11 +73,30 @@ export function answer(site: Site, { method, path, headers, body }: Request, mom
     return respond(route.busy, 'text/plain', `answered ${route.busy}`, after === undefined ? {} : { 'retry-after': after });
   }
   if ('redirect' in route) return respond(302, 'text/plain', '', { location: route.redirect });
+  const json = (value: unknown) => respond(200, 'application/json', JSON.stringify(value), {}, member);
+  if ('list' in route) {
+    if (method === 'POST') {
+      const asked = JSON.parse(body || '{}') as { list?: unknown; name?: unknown };
+      if (Number(asked.list) !== route.list || typeof asked.name !== 'string' || !asked.name) return respond(400, 'text/plain', 'there is no such list, or no name');
+      moment.renamed.set(route.list, asked.name);
+    }
+    return json({ id: route.list, name: moment.renamed.get(route.list) ?? 'Tools' });
+  }
+  if ('place' in route) {
+    if (method === 'POST') moment.put.push({ name: new URLSearchParams(path.split('?')[1]).get('name') ?? 'file', bytes: new TextEncoder().encode(body).length });
+    return json({ files: moment.put });
+  }
+  if ('feed' in route) {
+    const count = Math.floor((moment.now % 86_400_000) / route.every) + 1;
+    const last = Math.floor(moment.now / route.every);
+    // The newest twenty of today.
+    return json({ items: Array.from({ length: Math.min(count, 20) }, (_, i) => last - i).map((id) => ({ id, name: route.feed[id % route.feed.length] })) });
+  }
   if ('signedInOnly' in route && route.signedInOnly && !member) return respond(302, 'text/plain', '', { location: `${site.signInPath}?ticket=${site.ticket}` });
   if ('page' in route) return { ...respond(200, 'text/html', render(route.page, member), {}, member), page: route.page };
   if ('file' in route) return respond(200, route.type, route.file, {}, member);
   if (Object.entries(route.needs ?? {}).some(([header, value]) => headers[header] !== value)) return respond(400, 'text/plain', 'the page sends more than that');
-  return respond(200, 'application/json', JSON.stringify(route.echo ? { asked: body ?? '' } : route.api), {}, member);
+  return respond(200, 'application/json', JSON.stringify(route.echo ? { asked: body ?? '' } : route.api), route.sets ? { 'set-cookie': route.sets } : {}, member);
 }
 
 const fetchOf = ({ method, path, headers, body }: Sends) =>

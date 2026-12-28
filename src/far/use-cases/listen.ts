@@ -2,7 +2,7 @@ import { done, failed, refuse, type Outcome } from '../../shared/domain/refusal.
 import { safe } from '../../shared/domain/secrets.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import { BEAT, older, SILENT, WIRE } from '../domain/talk.ts';
-import type { Program } from '../ports/program.ts';
+import type { Program } from '../../shared/ports/program.ts';
 import type { Line, Wire } from '../ports/wire.ts';
 import { heard, type Heard } from './heard.ts';
 

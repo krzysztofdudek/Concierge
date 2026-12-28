@@ -11,7 +11,7 @@ export type Pace = {
    * Asks one site one thing at a time, and again when the site says to wait. `send` runs once for each question and
    * may throw to keep it from going out. A refusal comes back when the site will not have it.
    */
-  ask<T>(address: string, pause: unknown, send: () => Promise<T>, said: (answer: T) => Said | null): Promise<T | { no: Refusal }>;
+  ask<T>(address: string, pause: unknown, send: () => Promise<T>, said: (answer: T) => Said | null, once?: boolean): Promise<T | { no: Refusal }>;
   /** How often a site said to wait. */
   waited(): number;
   /** Whatever still waits asks nothing more. */
@@ -29,7 +29,7 @@ export function makePace(clock: Clock, say: (line: Safe) => void): Pace {
   };
 
   return {
-    async ask(address, pause, send, said) {
+    async ask(address, pause, send, said, once) {
       const site = new URL(address).origin;
       const lane = lanes.get(site) ?? lanes.set(site, { last: Promise.resolve(), answered: Number.NEGATIVE_INFINITY, notBefore: 0 }).get(site)!;
       const before = lane.last;
@@ -43,6 +43,8 @@ export function makePace(clock: Clock, say: (line: Safe) => void): Pace {
           lane.answered = clock.now();
           const heard = said(answer);
           if (!heard || !saysWait(heard.status)) return answer;
+          // A change may have arrived all the same, so it is not sent again.
+          if (once) return { no: refused(`${heard.status}, and a change is not sent a second time`, address) };
           const ms = retryMs(heard.retryAfter, clock.now());
           lane.notBefore = clock.now() + ms;
           if (ms > LONGEST_WAIT_MS) {

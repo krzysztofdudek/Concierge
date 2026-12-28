@@ -21,7 +21,7 @@ if (process.env.NODE_TEST_CONTEXT) throw new Error('a test runner took this prog
 const FILES = { memory: 'test/behaviour/**/*.test.ts', contracts: 'test/contracts/**/*.test.ts', whole: 'test/smoke/**/*.test.ts' };
 /** How many programs the tests of a file may start, with those that these start in turn; one that is not here starts none.
  * Where commands wait for each other the number varies: whoever waits asks `ps` again each time it looks. */
-const PROGRAMS_MOST = { 'test/contracts/browser/browser.test.ts': 8, 'test/contracts/browser/profiles.test.ts': 3, 'test/contracts/browser/queue.test.ts': 14, 'test/smoke/program.test.ts': 58, 'test/contracts/far/wire.test.ts': 1, 'test/contracts/far/program.test.ts': 1 };
+const PROGRAMS_MOST = { 'test/contracts/browser/browser.test.ts': 8, 'test/contracts/browser/profiles.test.ts': 3, 'test/contracts/browser/queue.test.ts': 14, 'test/smoke/program.test.ts': 57, 'test/contracts/far/wire.test.ts': 1, 'test/contracts/shared/program.test.ts': 2 };
 /** Tests that may be skipped, as 'the name of the test': 'why, and who allowed it'. */
 const MAY_SKIP = {
   'real browser: with a window a page sees what it sees without one': 'opens a window, so it runs only on a virtual screen (CONCIERGE_VIRTUAL_SCREEN); the order for the first Linux trial allowed it',

@@ -76,10 +76,52 @@ async function signIn(home: string, origin: string, concierge: (...args: string[
   rmSync(join(home, 'data', 'local', 'profiles', PROFILE, 'concierge-nobody-signed-in'), { force: true });
 }
 
+/** A write and a schedule to try by hand: two learned scripts, the settings that name one, and an alarm that writes a line. */
+function learned(home: string, origin: string) {
+  const script = (name: string, about: string, files: Record<string, string>) => {
+    const folder = join(home, 'data', 'scripts', name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'About.md'), `**Does:** ${about}\n**Page:** ${origin}/\n`);
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, file), text);
+  };
+  script('rename-list', 'gives the list another name, --name <name>.', {
+    'script.mjs': `export default async ({ page, call, log }) => {
+  await page.goto('${origin}/');
+  log((await call('/api/list')).json().name);
+};\n`,
+    'write.mjs': `export async function plan({ page, call, args }) {
+  await page.goto('${origin}/');
+  const { id, name } = (await call('/api/list')).json();
+  return { what: \`the list "\${name}" (\${id}) gets the name "\${args.name}"\`, before: { name } };
+}
+export async function change({ page, call, args }) {
+  await page.goto('${origin}/');
+  const { name } = (await call('/api/list', { method: 'POST', body: { list: 12, name: args.name } })).json();
+  return \`the list (12) has the name "\${name}"\`;
+}\n`,
+  });
+  script('new-items', 'saves the items that came since the last run.', {
+    'script.mjs': `export default async ({ page, call, memory, save, log }) => {
+  await page.goto('${origin}/');
+  const { items } = (await call('/api/new')).json();
+  const fresh = items.filter((one) => one.id > (memory.last ?? 0));
+  if (fresh.length) await save('new.json', fresh);
+  log(\`\${fresh.length} new\`);
+  memory.last = items[0].id;
+};\n`,
+  });
+  const alarm = join(home, 'alarm.mjs');
+  writeFileSync(alarm, `import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(join(home, 'alarms.log'))}, process.argv.slice(2).join('\\t') + '\\n');\n`);
+  mkdirSync(join(home, 'config'), { recursive: true });
+  writeFileSync(join(home, 'config', 'config.json'), `${JSON.stringify({ schedules: { 'new-items': { profile: PROFILE, script: 'new-items', every: '1m' } }, alarm: [process.execPath, alarm] }, null, 2)}\n`);
+}
+
 async function demo(window: boolean) {
   const { home, server, concierge, end } = await ownHome(SLOW_MS);
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => void end().then(() => process.exit(0)));
   const { account } = village.site;
+  learned(home, server.origin);
   // The server must answer meanwhile, so the command runs beside this process and not in its place.
   if (!window) await signIn(home, server.origin, concierge);
   console.log(`A made-up tool library is served at ${server.origin}; its answers take a moment.
@@ -98,6 +140,15 @@ ${window
     ? `  node ${PROGRAM} sign-in ${PROFILE} ${server.origin}/sign-in      sign in in the window, then close it`
     : `  node ${PROGRAM} look ${PROFILE} ${server.origin}/loans      what only a member sees`}
   node ${PROGRAM} requests ${PROFILE} ${server.origin}/tools
+A change by hand (the second line is the one the first prints):
+  node ${PROGRAM} write ${PROFILE} rename-list --name Spring
+  node ${PROGRAM} write --yes "<the folder>"
+
+A schedule by hand: "new-items" runs every minute while "serve" runs.
+  node ${PROGRAM} serve
+  node ${PROGRAM} schedules
+The items it saves lie in ${join(home, 'data', 'results')}; a fault writes a line into ${join(home, 'alarms.log')}.
+
 Your own scripts go into ${join(home, 'data', 'scripts')}/<name>/.
 
 Ctrl-C ends the demo; its browser and its folder go.`);

@@ -329,6 +329,30 @@ export function chromiumBrowser({ home, browsers, clock, env: given, quietMs = 5
   };
 }
 
+/**
+ * Closes every window that the tabs of these names opened, also one that the browser has not reported yet. It goes while
+ * the tabs still stand, and the last opened first: a window forgets who opened it once that one is closed.
+ */
+async function closeOpened(context: BrowserContext, names: string[]) {
+  const talk = await (context.browser() as Chromium).newBrowserCDPSession();
+  const gone = new Map<string, () => void>();
+  talk.on('Target.targetDestroyed', ({ targetId }) => gone.get(targetId)?.());
+  await talk.send('Target.setDiscoverTargets', { discover: true });
+  const closed = new Set<string>();
+  for (;;) {
+    const pages = (await talk.send('Target.getTargets')).targetInfos.filter((one) => one.type === 'page');
+    const under = [...names];
+    for (let at = 0; at < under.length; at++) for (const one of pages) if (one.openerId === under[at] && !under.includes(one.targetId)) under.push(one.targetId);
+    const next = under.reverse().find((name) => !names.includes(name) && !closed.has(name));
+    if (!next) break;
+    closed.add(next);
+    const destroyed = new Promise<void>((done) => gone.set(next, done));
+    await talk.send('Target.closeTarget', { targetId: next });
+    await destroyed;
+  }
+  await talk.detach();
+}
+
 type Waits = { quietMs: number; clickMs: number };
 
 // The browser's own name for a tab, the same to every command that attaches.
@@ -396,10 +420,13 @@ function session(browser: Chromium, window: boolean, tabs: string, clock: Clock,
 
 function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, clickMs }: Waits, opened: (popup: Page) => void = () => {}): Tab {
   const own = new Set<Page>();
+  // Asked while the page is there: once it is closed it can no longer say its name.
+  const names: Promise<string | null>[] = [];
   const open = new Set<Request>();
   let changed = clock.now();
   const follow = (one: Page) => {
     own.add(one);
+    names.push(targetOf(context, one).catch(() => null /* it closed at once */));
     one.on('popup', (popup) => { follow(popup); opened(popup); });
     const over = (request: Request) => { open.delete(request); changed = clock.now(); };
     one.on('request', (request) => { open.add(request); changed = clock.now(); });
@@ -594,16 +621,47 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     async scrollToTop() {
       await page.evaluate(() => scrollTo(0, 0));
     },
-    async ask({ address, ...options }) {
-      const answer = await page.evaluate(async ([to, init]) => {
+    async ask({ address, body, ...options }) {
+      // Bytes go into the page as text, which it turns back into bytes.
+      const bytes = body instanceof Uint8Array ? Buffer.from(body).toString('base64') : null;
+      const answer = await page.evaluate(async ([to, init, packed]) => {
         try {
-          const response = await fetch(to, init);
+          const response = await fetch(to, packed === null ? init : { ...init, body: Uint8Array.from(atob(packed), (c) => c.charCodeAt(0)) });
           return { came: true as const, status: response.status, address: response.url, headers: Object.fromEntries(response.headers), text: await response.text() };
         } catch (e) {
           return { came: false as const, why: (e as Error).message }; // the browser would not send it
         }
-      }, [address, options] as const);
+      }, [address, { ...options, ...(typeof body === 'string' ? { body } : {}) }, bytes] as const);
       return answer;
+    },
+    async direct({ address, method, headers, body, credentials }) {
+      // With the name the browser gives itself.
+      const agent = await page.evaluate(() => navigator.userAgent);
+      const origin = originOf(address);
+      const typed = body === undefined || Object.keys(headers).some((name) => name.toLowerCase() === 'content-type');
+      let [verb, data] = [method, body === undefined ? undefined : Buffer.from(body)];
+      try {
+        for (let at = address, hop = 0; hop <= 20; hop++) {
+          if (fence && !(await fence.allows(at))) { fence.kept(at, false); return { came: false, why: `${at} is not asked` }; }
+          const response = await context.request.fetch(at, {
+            method: verb,
+            // An empty header keeps the cookies of the profile out.
+            headers: { ...(typed || typeof body !== 'string' ? {} : { 'content-type': 'text/plain;charset=UTF-8' }), ...headers, 'user-agent': agent, ...(credentials === 'include' ? {} : { cookie: '' }) },
+            ...(data === undefined ? {} : { data }), maxRedirects: 0, timeout: 60_000,
+          });
+          const next = response.headers().location;
+          const to = next && response.status() >= 300 && response.status() < 400 ? new URL(next, at).href : null;
+          if (to && originOf(to) === origin) {
+            if (response.status() < 307 && verb !== 'HEAD') [verb, data] = ['GET', undefined];
+            at = to;
+            continue;
+          }
+          return { came: true, status: response.status(), address: to ?? response.url(), headers: response.headers(), text: await response.text() };
+        }
+        return { came: false, why: 'too many redirects' };
+      } catch (e) {
+        return { came: false, why: firstLine(e) }; // an address that does not come is an answer of the world
+      }
     },
     async holdBack(allowed) {
       let armed = false;
@@ -644,6 +702,8 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       context.browser()?.once('disconnected', () => gone());
     }),
     async close() {
+      const mine = (await Promise.all(names)).filter((name) => name !== null);
+      await closeOpened(context, mine).catch(() => { /* the browser is gone, and its windows with it */ });
       await Promise.all([...own].map((one) => one.close().catch(() => { /* gone already */ })));
       await unguard();
     },

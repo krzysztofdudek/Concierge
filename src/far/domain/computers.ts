@@ -5,6 +5,9 @@ const object = (value: unknown): value is Record<string, unknown> => typeof valu
 
 export const isElsewhere = (config: unknown): boolean => object(config) && config.browser === 'elsewhere';
 
+/** A `serve` with schedules has its work, also with no computer named. */
+export const scheduled = (config: unknown): boolean => object(config) && object(config.schedules) && Object.keys(config.schedules).length > 0;
+
 export function computersOf(config: unknown): { computers: Computer[]; problems: string[] } {
   const listed = object(config) ? config.computers : undefined;
   const computers: Computer[] = [];

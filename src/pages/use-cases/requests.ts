@@ -5,7 +5,8 @@ import { known, withTab, type Command } from '../../browser/use-cases/command.ts
 import { done, failed, firstLine, isRefusal, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, safeBody, safeHtml, safeJson, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
 import type { Results } from '../../shared/ports/results.ts';
-import { click, holdOf, scrollThrough } from './page.ts';
+import { click, holdOf } from './page.ts';
+import { scrollThrough } from '../../browser/use-cases/scroll.ts';
 
 export type Requests = { match?: string; click?: string[]; reads?: string[]; out?: string; wait?: number };
 

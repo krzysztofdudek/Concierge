@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.0 (2026-12-28)
+
+### For the agent that updates
+- **Why:** A `concierge serve` that was started before the update runs the old code and starts no schedule.
+- **Do:** Stop `concierge serve` and start it again.
+- **Only when:** `concierge serve` was running on this computer during the update.
+- **Restarts:** `concierge serve`. The browsers keep running and keep their sign-ins. A command that another computer had running through it ends and has to be asked again.
+- **Check:** With a schedule in `config.json`, `concierge schedules` shows a time after `last:` once that schedule's time has come. With computers in `config.json`, `concierge status` says that `serve` runs.
+
+### Added
+
+- `write` changes something on a page, in two steps. The first prints what would change and changes nothing. `write --yes <folder>` then does exactly that, once, and only when the page still says the same. A script that can write has `write.mjs` beside `script.mjs`, and `scripts` marks it "(changes the page)". `write` works only on the computer with the browser.
+- `concierge serve` runs learned scripts at the times that `config.json` names under `"schedules"`, also when it serves no other computer. When one fails, the command under `"alarm"` gets one alarm for that fault, and none for the runs that fail after it. A run that works ends the fault. After a sign-out or a refusal the schedule rests until `schedules resume` or a sign-in.
+- `schedules` lists them, and `schedules resume <profile>` lets those go on that rest after a sign-out or a refusal.
+- A script can remember things from its last run in `memory`.
+- With `call(url, { like, page })` a script keeps the headers of that page on your computer and asks without opening the page again. It opens the page again after a 401, after a refusal and after a sign-in.
+- A script can send a body of bytes, such as a file.
+
+### Changed
+
+- `status` ends with 1 while a schedule has an open fault.
+- `status` gives every profile its own words, as in `2 profiles: opal (signed in once, its browser runs); home (nobody signed in yet)`. A program that reads the old line has to read the new one.
+- Two runs of one script in one profile now go one after the other, also when the script calls `step()`.
+
+### Fixed
+
+- A window that a page opened just before Concierge closed the tab no longer stays open.
+
 ## 0.2.1 (2026-12-28)
 
 ### Changed

@@ -6,8 +6,11 @@ import { chromiumBrowser } from './browser/adapters/browser/chromium.ts';
 import { diskProfiles } from './browser/adapters/profiles/disk.ts';
 import { diskQueue, startOf } from './browser/adapters/queue/disk.ts';
 import { openDoor } from './doors/cli.ts';
-import { localProgram } from './far/adapters/program/local.ts';
+import { localProgram } from './shared/adapters/program/local.ts';
 import { sshWire } from './far/adapters/wire/ssh.ts';
+import { diskScheduleMemory } from './schedules/adapters/memory/disk.ts';
+import { diskPlans } from './scripts/adapters/plans/disk.ts';
+import { diskMemory } from './scripts/adapters/memory/disk.ts';
 import { diskLibrary } from './scripts/adapters/library/disk.ts';
 import { systemClock } from './shared/adapters/clock/system.ts';
 import { diskResults } from './shared/adapters/results/disk.ts';
@@ -24,6 +27,9 @@ function ports(): Ports {
     queue: diskQueue(home, clock),
     browser: chromiumBrowser({ home, browsers, clock, env: process.env }),
     library: diskLibrary(home),
+    memory: diskMemory(home),
+    plans: diskPlans(),
+    schedules: diskScheduleMemory(home),
     areas: diskAreas(homedir()),
     folder: process.cwd(),
     wire: sshWire({ home, env: process.env }),

@@ -14,11 +14,16 @@ function contract(side: string, make: (t: TestContext) => Library) {
   test(`${side} library: lists the learned scripts with their About.md, and loads one to run`, async (t) => {
     const library = make(t);
     const { scripts } = await library.list(null);
-    assert.deepEqual(scripts, [{ name: 'bare', about: null }, { name: 'told', about: 'Does: tells.\n' }]);
+    assert.deepEqual(scripts, [{ name: 'bare', about: null, writes: false }, { name: 'told', about: 'Does: tells.\n', writes: true }]);
     const loaded = await library.load('told', 'home');
     assert.ok('run' in loaded);
     assert.equal(await loaded.run({ word: 'yes' }), 'yes');
     assert.ok('missing' in await library.load('none', 'home'));
+    const writing = await library.writer('told', 'home');
+    assert.ok('writer' in writing);
+    assert.equal(await writing.writer.plan({ word: 'plan' }), 'plan');
+    assert.equal(await writing.writer.change({ word: 'change' }), 'change');
+    assert.ok('missing' in await library.writer('bare', 'home'));
   });
   test(`${side} library: a profile with a folder of its own sees that one only, and the others never see it`, async (t) => {
     const library = make(t);
@@ -33,7 +38,7 @@ function contract(side: string, make: (t: TestContext) => Library) {
 
 contract('simulated', () => {
   const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
-  computer.scripts.set('told', { about: 'Does: tells.\n', run: ({ word }) => word });
+  computer.scripts.set('told', { about: 'Does: tells.\n', run: ({ word }) => word, writer: { plan: ({ word }) => word, change: ({ word }) => word } });
   computer.scripts.set('bare', { about: null, run: () => {} });
   computer.config = { profiles: { apart: { scripts: '/made-up/apart' } } };
   computer.scriptFolders.set('/made-up/apart', new Map([['mine', { about: null, run: () => {} }]]));
@@ -47,6 +52,7 @@ function real(home: string) {
     writeFileSync(join(folder, 'script.mjs'), 'export default ({ word }) => word;\n');
     if (about) writeFileSync(join(folder, 'About.md'), about);
   }
+  writeFileSync(join(home, 'data', 'scripts', 'told', 'write.mjs'), 'export const plan = ({ word }) => word;\nexport const change = plan;\n');
   const apart = join(home, 'apart');
   mkdirSync(join(apart, 'mine'), { recursive: true });
   writeFileSync(join(apart, 'mine', 'script.mjs'), 'export default () => {};\n');

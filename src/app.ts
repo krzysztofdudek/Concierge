@@ -11,7 +11,7 @@ import type { Browser } from './browser/ports/browser.ts';
 import type { Profiles } from './browser/ports/profiles.ts';
 import type { Queue } from './browser/ports/queue.ts';
 import { isElsewhere } from './far/domain/computers.ts';
-import type { Program } from './far/ports/program.ts';
+import type { Program } from './shared/ports/program.ts';
 import type { Line, Wire } from './far/ports/wire.ts';
 import { listen } from './far/use-cases/listen.ts';
 import { reachable, send, type Sent } from './far/use-cases/send.ts';
@@ -22,19 +22,25 @@ import { check } from './pages/use-cases/check.ts';
 import { look, type Look } from './pages/use-cases/look.ts';
 import { requests, type Requests } from './pages/use-cases/requests.ts';
 import type { Library } from './scripts/ports/library.ts';
+import type { Memory } from './scripts/ports/memory.ts';
 import { listScripts } from './scripts/use-cases/list.ts';
 import { run, type Run } from './scripts/use-cases/run.ts';
+import { keepSchedules } from './schedules/use-cases/keep.ts';
+import { listSchedules, openFaults, resume, resumeSchedules } from './schedules/use-cases/tell.ts';
+import type { Memory as ScheduleMemory } from './schedules/ports/memory.ts';
+import { confirm, write, type Writing } from './scripts/use-cases/write.ts';
+import type { Plans } from './scripts/ports/plans.ts';
 import { failed, isRefusal, type Outcome } from './shared/domain/refusal.ts';
-import type { Safe } from './shared/domain/secrets.ts';
+import { safe, joined, type Safe } from './shared/domain/secrets.ts';
 import { VERSION } from './shared/domain/version.ts';
 import type { Clock } from './shared/ports/clock.ts';
 import type { Results } from './shared/ports/results.ts';
 
-export type Ports = { clock: Clock; results: Results; profiles: Profiles; queue: Queue; browser: Browser; library: Library; areas: Areas; folder: string; wire: Wire; program: Program };
+export type Ports = { clock: Clock; results: Results; profiles: Profiles; queue: Queue; browser: Browser; library: Library; areas: Areas; folder: string; wire: Wire; program: Program; memory: Memory; plans: Plans; schedules: ScheduleMemory };
 
 /** The application of one command: its ports are made for it, so the queue and the browser know whose tabs and place are whose. */
 export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false, print: (line: Safe) => void = () => {}) {
-  const command: Command & { results: Results; library: Library; areas: Areas; folder: string } = { ...ports, say, tabs: new Set(), turns: new Set(), ...(limited ? { fence: makeFence(ports.browser) } : {}) };
+  const command: Command & { results: Results; library: Library; areas: Areas; folder: string; memory: Memory; plans: Plans } = { ...ports, say, tabs: new Set(), turns: new Set(), ...(limited ? { fence: makeFence(ports.browser) } : {}) };
   /** Without a name it is the profile of the area of the folder. */
   const named = async (name: string | null, then: (name: string) => Promise<Outcome>): Promise<Outcome> => {
     const found = name ?? await profileOfFolder(command);
@@ -42,6 +48,17 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false
   };
   const far = { ...ports, say, print, lines: new Set<Line>(), stopping: false };
   let serving: Promise<Outcome> | null = null;
+  const told = { clock: ports.clock, program: ports.program, schedules: ports.schedules };
+  /** `serve` also starts the scripts of the schedules, until it is stopped. */
+  const kept = () => keepSchedules({ ...told, results: ports.results, say, get stopping() { return far.stopping; } });
+  /** A fault of a schedule that is open counts as broken. */
+  async function works(): Promise<Outcome> {
+    const found = await status(command);
+    const open = found.ends === 'failed' ? [] : await openFaults(told);
+    if (!open.length) return found;
+    const what = open.length === 1 ? safe`the schedule "${open[0]}" has an open fault` : safe`the schedules ${joined(open.map((one) => safe`"${one}"`), ', ')} have open faults`;
+    return { out: [safe`concierge ${VERSION} is broken: ${what}. "concierge schedules" says what happened`], err: [], ends: 'failed' };
+  }
   return {
     /** Whether the browser of this computer is on another one. */
     async away() {
@@ -51,18 +68,32 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false
     areaProfile: () => areaProfile(command),
     send: (sent: Sent) => send(far, sent),
     reachable: () => reachable(far, VERSION),
-    serve: () => (serving = serve(far)),
+    serve: () => (serving = serve(far, kept)),
     listen: () => (serving = listen(far)),
     profiles: () => listProfiles(command),
     addProfile: (name: string) => addProfile(command, name),
-    signIn: (given: string | null, addresses: string[], waitMin?: number) => named(given, (name) => signIn(command, name, addresses, waitMin)),
+    signIn: (given: string | null, addresses: string[], waitMin?: number) => named(given, async (name) => {
+      const outcome = await signIn(command, name, addresses, waitMin);
+      if (!outcome.refusal) {
+        await ports.memory.forgetHeaders(name);
+        await resumeSchedules(told, name);
+      }
+      return outcome;
+    }),
     check: (given: string | null, addresses: string[], waitMin?: number) => named(given, (name) => check(command, name, addresses, waitMin)),
     look: (given: string | null, address: string, options: Look) => named(given, (name) => look(command, name, address, options)),
     ask: (given: string | null, page: string, address: string, options: Asking) => named(given, (name) => ask(command, name, page, address, options)),
     requests: (given: string | null, address: string, options: Requests) => named(given, (name) => requests(command, name, address, options)),
     run: (name: string | null, script: string, options: Run) => run(command, name, script, options),
-    status: async () => served(ports.program, await status(command), VERSION),
-    forget: (name: string, options: Forget) => forget(command, name, options),
+    write: (name: string | null, script: string, options: Writing) => write(command, name, script, options),
+    confirm: (folder: string, waitMin?: number) => confirm(command, folder, waitMin),
+    schedules: () => listSchedules(told),
+    resume: (name: string) => resume(told, name),
+    status: async () => served(ports.program, await works(), VERSION),
+    forget: (name: string, options: Forget) => forget(command, name, options, async (gone) => {
+      await ports.memory.drop(gone);
+      await resumeSchedules(told, gone);
+    }),
     scripts: (given: string | null) => listScripts(command, given),
     turns: (given: string | null) => named(given, (name) => turns(command, name)),
     close: (given: string | null, waitMin?: number) => named(given, (name) => close(command, name, waitMin)),

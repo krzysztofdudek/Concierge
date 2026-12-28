@@ -11,8 +11,11 @@ import { simulatedProfiles } from './ports/browser/profiles.ts';
 import { simulatedQueue } from './ports/browser/queue.ts';
 import type { Site } from './ports/browser/site.ts';
 import { makeComputer, type Script } from './ports/computer.ts';
-import { simulatedProgram } from './ports/far/program.ts';
+import { simulatedProgram } from './ports/shared/program.ts';
 import { diedOn, makeNet, simulatedWire, type Net } from './ports/far/wire.ts';
+import { simulatedScheduleMemory } from './ports/schedules/memory.ts';
+import { simulatedPlans } from './ports/scripts/plans.ts';
+import { simulatedMemory } from './ports/scripts/memory.ts';
 import { simulatedLibrary } from './ports/scripts/library.ts';
 import { simulatedClock } from './ports/shared/clock.ts';
 import { simulatedResults } from './ports/shared/results.ts';
@@ -33,7 +36,9 @@ export type Move =
   | { stop: number }
   | { killBrowser: string }
   | { signOutEverybody: true }
-  | { later: number };
+  | { later: number }
+  /** The person changes a file of theirs, or writes a new one. */
+  | { file: string; holds: string };
 
 /** What the computer held before the first move, as it was written down. */
 export type Saved = { config?: unknown; profile?: { name: string; state: BrowserState | null }; ticket?: Ticket };
@@ -81,6 +86,9 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     queue: simulatedQueue(computer, pid),
     browser: simulatedBrowser(computer, pid),
     library: simulatedLibrary(computer, pid),
+    memory: simulatedMemory(computer, pid),
+    plans: simulatedPlans(computer, pid),
+    schedules: simulatedScheduleMemory(computer, pid),
     areas: simulatedAreas(computer, pid),
     folder: computer.folder,
     wire: simulatedWire(computer, pid, net, stdio),
@@ -161,7 +169,8 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     for (const { method, address, command } of computer.reached) {
       const from = commands.find((one) => one.pid === command);
       const signsIn = new URL(address).pathname === description.site.signInPath;
-      if (method !== 'GET' && method !== 'HEAD' && !signsIn && from && !said(from, address)) found.push(`${method} ${address} reached the site, and ${from.argv.join(' ')} never said that it reads`);
+      const yes = from?.argv[0] === 'write' && from.argv.includes('--yes');
+      if (method !== 'GET' && method !== 'HEAD' && !signsIn && from && !yes && !said(from, address)) found.push(`${method} ${address} reached the site, and ${from.argv.join(' ')} never said that it reads`);
     }
     for (const { pid, what, profile } of computer.writes) {
       const [verb, target] = commands.find((one) => one.pid === pid)?.argv ?? [];
@@ -190,6 +199,24 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
       for (const { pid, path } of computer.folders) if (pid === one.pid && one.argv.includes('--out') && path !== out) found.push(`a command for another computer wrote outside its folder: ${path}`);
       for (const { pid, script, outside } of computer.loaded) if (pid === one.pid && (outside || /[/\\]|^\.\.?$/.test(script))) found.push(`a command for another computer ran a script from outside its folder: ${script}`);
     }
+    // Of one schedule, and of one plan, one at a time and once.
+    const going = commands.filter((one) => one.code === null && !computer.dead.has(one.pid) && one.argv[0] === 'run' && one.argv.includes('--out'))
+      .flatMap((one) => / schedule-(.+?)( \d+)?$/.exec(one.argv[one.argv.indexOf('--out') + 1] ?? '')?.[1] ?? []);
+    for (const name of new Set(going)) if (going.filter((one) => one === name).length > 1) found.push(`two runs of the schedule ${name} go at once`);
+    const changed = commands.filter((one) => one.argv[0] === 'write' && one.argv[1] === '--yes' && computer.reached.some((each) => each.command === one.pid && each.method !== 'GET' && each.method !== 'HEAD')).map((one) => one.argv[2]);
+    if (new Set(changed).size < changed.length) found.push(`one plan was carried out twice: ${changed.join(', ')}`);
+    // No change without a plan, and what goes out is what the person said yes to.
+    for (const { method, address, command, body = '' } of computer.reached) {
+      const { pathname, searchParams } = new URL(address);
+      if (method !== 'POST' || (pathname !== '/api/list' && pathname !== '/api/files')) continue;
+      const from = commands.find((one) => one.pid === command);
+      const files = from?.argv[1] === '--yes' ? computer.results.get(from.argv[2] ?? '') : undefined;
+      const plan = files?.has('plan.used') ? JSON.parse(String(files.get('plan.json'))) as { what: string[] } : null;
+      if (!plan) { found.push(`${method} ${pathname} reached the site with no plan that was said yes to`); continue; }
+      const words = plan.what.join('\n');
+      const said = pathname === '/api/list' ? `"${(JSON.parse(body) as { name: string }).name}"` : `"${searchParams.get('name')}", ${new TextEncoder().encode(body).length} bytes`;
+      if (!words.includes(said)) found.push(`${said} went out, and the plan said: ${words}`);
+    }
     const printed = commands.map((one) => one.out + one.err).join('');
     const kept = [...computer.results.values()].flatMap((files) => [...files.values()]).map((data) => (typeof data === 'string' ? data : new TextDecoder().decode(data))).join('');
     for (const secret of secrets) if (printed.includes(secret) || kept.includes(secret)) found.push(`the secret ${secret} was printed or saved`);
@@ -216,6 +243,7 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
       computer.kill(command(one.kill).pid);
       diedOn(net, computer, command(one.kill).pid);
     }
+    else if ('file' in one) computer.files.set(`${computer.folder}/${one.file}`, one.holds);
     else if ('stop' in one) await command(one.stop).stop();
     // Whatever can still go on does so before time passes.
     else if ('later' in one) { await drained(); computer.now += one.later; computer.touch(); }

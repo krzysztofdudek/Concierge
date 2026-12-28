@@ -167,7 +167,7 @@ test('real demo: its one line is enough, it has signed itself in without a windo
   assert.doesNotMatch(demo.out(), /node bin\/concierge\.mjs sign-in/);
   const status = program([shipped, 'status'], { CONCIERGE_HOME: own, CONCIERGE_BROWSERS: '' });
   assert.equal(await status.done, 0, status.out());
-  assert.match(status.out(), /works: 1 profile, demo \(its browser runs\)/);
+  assert.match(status.out(), /works: 1 profile: demo \(signed in once, its browser runs\)/);
   const loans = program([shipped, 'look', 'demo', `${origin}/loans`], { CONCIERGE_HOME: own, CONCIERGE_BROWSERS: '' });
   assert.equal(await loans.done, 0, loans.err());
   assert.match(loans.out(), /A ladder, until Friday/);

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { carried } from '../../../shared/domain/environment.ts';
+import { carried, unmarked } from '../../../shared/domain/environment.ts';
 import type { Clock } from '../../../shared/ports/clock.ts';
 import type { Program, Running } from '../../ports/program.ts';
 
@@ -131,6 +131,15 @@ export function localProgram({ home, user, command: [executable, ...before], clo
           stop: () => signal(pid, start, 'SIGTERM'),
           kill: () => signal(pid, start, 'SIGKILL'),
         }];
+      });
+    },
+    tell([executable = '', ...args]) {
+      // Its own group and no pipe of ours: ending `serve` leaves it running.
+      const child = spawn(executable, args, { detached: true, stdio: 'ignore', env: unmarked(env) });
+      child.unref();
+      return new Promise<number>((ended) => {
+        child.on('exit', (code) => ended(code ?? 1));
+        child.on('error', () => ended(127));
       });
     },
     start(args, heard) {

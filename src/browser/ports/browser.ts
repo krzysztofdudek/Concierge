@@ -24,7 +24,7 @@ export type Listener = { asked?(request: Heard): void; answered?(answer: Answere
 
 export type Link = { text: string; address: string; download: boolean };
 
-export type Ask = { address: string; method: string; headers: Record<string, string>; body?: string; credentials: 'include' | 'same-origin'; mode?: 'same-origin'; redirect?: 'error' };
+export type Ask = { address: string; method: string; headers: Record<string, string>; body?: string | Uint8Array; credentials: 'include' | 'same-origin'; mode?: 'same-origin'; redirect?: 'error' };
 
 export type Answer = { status: number; address: string; headers: Record<string, string>; text: string };
 
@@ -52,6 +52,11 @@ export type Tab = {
   scroll(): Promise<boolean>;
   scrollToTop(): Promise<void>;
   ask(ask: Ask): Promise<Came<Answer>>;
+  /**
+   * The same question by the browser's own requests, with no page: the cookies of the profile go along only with
+   * `include`, a redirect is followed only on the same origin, and one that leads away is the answer, with its address.
+   */
+  direct(ask: Ask): Promise<Came<Answer>>;
   /** Once armed, whatever is not `allowed` stays in the browser. */
   holdBack(allowed: (method: string, address: string) => boolean): Promise<Hold>;
   /**

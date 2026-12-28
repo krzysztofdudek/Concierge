@@ -20,7 +20,11 @@ export type Turn = {
 
 export type Turns = { queue: Queue; clock: Clock; say(line: Safe): void };
 
-export async function takeTurn({ queue, clock, say }: Turns, profile: string, what: string, waitMs: number): Promise<Turn | Refusal> {
+export type Waited = { for: Safe; busy: Safe };
+const BROWSER: Waited = { for: safe`the browser`, busy: safe`the browser is busy` };
+
+/** `waited` names what is waited for, where the queue is not the browser's. */
+export async function takeTurn({ queue, clock, say }: Turns, profile: string, what: string, waitMs: number, waited: Waited = BROWSER): Promise<Turn | Refusal> {
   let place: Place | null = null;
   let said = '';
   let gone = false;
@@ -34,7 +38,7 @@ export async function takeTurn({ queue, clock, say }: Turns, profile: string, wh
       ahead = state.ahead;
       if ((gone = state.gone)) return true;
       if (state.first && !state.held && await mine.hold()) return true;
-      const now = ahead ? safe`waits for the browser: ${describe(ahead)} has it` : safe``;
+      const now = ahead ? safe`waits for ${waited.for}: ${describe(ahead)} has it` : safe``;
       if (now && now !== said) { say(now); said = now; }
       return false;
     }, until);
@@ -42,7 +46,7 @@ export async function takeTurn({ queue, clock, say }: Turns, profile: string, wh
     await mine.leave();
     place = null;
     if (gone) return refuse('wrong', safe`the profile "${profile}" was forgotten meanwhile`);
-    return refuse('busy', safe`the browser is busy: ${ahead ? describe(ahead) : 'another command'} has it`);
+    return refuse('busy', safe`${waited.busy}: ${ahead ? describe(ahead) : 'another command'} has it`);
   }
 
   const busy = await join(false, clock.now() + waitMs);

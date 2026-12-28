@@ -4,6 +4,11 @@ export type ResultFolder = {
   path: string;
   /** Writes a plain file of this folder and says where it lies. */
   write(name: string, data: Safe<string> | Safe<Uint8Array>): Promise<string>;
+  /** The files that lie in it. */
+  names(): Promise<string[]>;
+  /** Null where there is no such file. */
+  read(name: string): Promise<string | null>;
+  remove(): Promise<void>;
 };
 
 export type Results = {

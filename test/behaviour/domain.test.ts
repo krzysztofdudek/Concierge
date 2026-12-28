@@ -7,7 +7,7 @@ import { parseAbout } from '../../src/scripts/domain/about.ts';
 import { safeHtml, safeText, safeUrl } from '../../src/shared/domain/secrets.ts';
 import { isSignInUrl } from '../../src/shared/domain/signin.ts';
 import { isZombie } from '../../src/browser/domain/profile.ts';
-import { carried } from '../../src/shared/domain/environment.ts';
+import { carried, unmarked } from '../../src/shared/domain/environment.ts';
 
 test('tells a sign-in page from another', () => {
   for (const url of ['https://a.example/login', 'https://a.example/users/sign_in?next=1', 'https://a.example/adfs/ls', 'https://accounts.google.com/v3/x', 'https://a.example/oauth2/v2.0/authorize?x=1', 'https://a.example/login.php']) {
@@ -83,4 +83,9 @@ test('what Concierge starts gets the names it needs, those of a desktop on Linux
 test('a process that ended and that nobody reaps does not count as running', () => {
   assert.equal(isZombie('42 (a (odd) name) Z 1 42'), true);
   assert.equal(isZombie('42 (chrome) S 1 42'), false);
+});
+
+test('the program of the person gets their environment, without what a session of an agent left there', () => {
+  const env = { API_TOKEN: 't', XDG_SESSION_ID: '1', SSH_AGENT_PID: '2', AGENT_SESSION_ID: 'm', OTHER_THREAD_ID: 'm', AI_AGENT: 'm', LC_AGENT_MARK: 'm', USER: undefined };
+  assert.deepEqual(Object.keys(unmarked(env)), ['API_TOKEN', 'XDG_SESSION_ID', 'SSH_AGENT_PID']);
 });

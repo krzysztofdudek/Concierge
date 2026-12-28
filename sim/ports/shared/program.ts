@@ -1,4 +1,4 @@
-import type { Program } from '../../../src/far/ports/program.ts';
+import type { Program } from '../../../src/shared/ports/program.ts';
 import type { Computer } from '../computer.ts';
 
 export const simulatedProgram = (computer: Computer, pid: number): Program => ({
@@ -51,6 +51,15 @@ export const simulatedProgram = (computer: Computer, pid: number): Program => ({
   async lastHeard() {
     await computer.gate(pid);
     return computer.heard;
+  },
+  async tell(command) {
+    await computer.gate(pid, 'tell');
+    computer.told.push([...command]);
+    // A second alarm may only follow where nobody noted the first.
+    const name = command.at(-2);
+    const state = JSON.parse(computer.schedules ?? '{"faults":[]}') as { faults: { id: string; alarmed: boolean }[] };
+    if (state.faults.some((fault) => fault.id === name && fault.alarmed)) computer.wrongs.push(`a second alarm goes out for the fault of the schedule ${name}`);
+    return computer.alarmEnds;
   },
   start(args, heard) {
     if (!computer.spawn) throw new Error('nothing starts commands on this computer');

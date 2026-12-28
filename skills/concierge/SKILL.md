@@ -5,27 +5,27 @@ description: Use for a web page that has no API for you or sits behind a sign-in
 
 # Concierge
 
-Look first: `command -v concierge`, `~/.oma/bin/concierge`, `~/.local/bin/concierge`. If none is there, leave this skill.
+Look for `command -v concierge`, `~/.oma/bin/concierge`, `~/.local/bin/concierge`; without it, leave this skill.
 
-`concierge help` lists all commands. Addresses begin with `http://` or `https://`.
+`concierge help` lists all commands.
 
-A profile holds one area's sign-ins (`concierge profiles`, `profiles add <name>`). Without a name, a command takes the one of its folder's area.
+A profile holds one area's sign-ins (`concierge profiles`); without a name, a command takes the folder's area.
 
 ## 1. A learned script first
 
-`concierge scripts [<profile>]` lists them. `concierge run <profile> <script>` prints a results folder; its `result.json` says what is missing.
+`concierge scripts [<profile>]`, then `concierge run <profile> <script>`: the results folder's `result.json` says what is missing.
 
 ## 2. Find the API of the page
 
-`concierge requests <profile> <url>` scrolls the page and lists what it asks its server for. `--match <text>` keeps the addresses that hold the text. `--click <text>` clicks first.
+`concierge requests <profile> <url>` lists what the page asks its server for. `--match <text>` filters, `--click <text>` clicks first.
 
-A click that would send anything but GET or HEAD is held back, unless the address holds `--reads <text>`: only for requests that change nothing.
+A click that would send anything but GET or HEAD is held back; `--reads <text>` lets through addresses that change nothing.
 
-`concierge ask <profile> <page> <address>` shows what one API address answers from inside the page. `--like <part of an address>` copies the headers the page sent there; `--click` as above.
+`concierge ask <profile> <page> <address>` shows what one API address answers. `--like <part of an address>` copies the headers the page sent there.
 
 ## 3. Write the script
 
-Without asking, save it in a new folder in the one `concierge scripts` names. In a repository, commit it with a plain message.
+Without asking, save it in a new folder where `concierge scripts` says, and commit it when that is a repository.
 
 `script.mjs`:
 
@@ -40,50 +40,61 @@ export default async ({ page, call, step, save, log, args }) => {
 };
 ```
 
-`call(url, { like: '<part of an address>' })` copies the headers that the page sent to that address. For an API that reads by POST: `call(url, { method: 'POST', body, reads: true })`. In a long script, `await step()` between steps lets a waiting command in.
+`call(url, { like: '<part of an address>' })` copies the headers the page sent there. With `page: '<address>'` too, the page opens only when new headers are needed. `memory` keeps data for the next run. POST that only reads: `reads: true`. In a long script, `await step()` lets a waiting command in.
 
 `About.md`:
 
 ```md
 **Does:** what it saves.
 **Page:** the address.
-**Needs:** the sign-in and the flags.
-**Learned:** what you found out about the page.
+**Needs:** sign-in, flags.
+**Learned:** about the page.
 ```
 
-Put what you learned into `About.md` in the same session, traps included.
+Write what you learned, traps included, into `About.md` the same session.
 
 ## When the browser is on another computer
 
-Then `scripts` says `on <computer>`, and you write no script. Hand over the text of an `About.md`: the page, the addresses, what the answers look like, the traps. An agent on that computer writes the script from it, reads it, and puts it into the folder.
+Then `scripts` says `on <computer>`: write no script. Hand the text of an `About.md` (page, addresses, answers, traps) to an agent on that computer, who writes the script.
 
 ## 4. Clicking comes last
 
-Only when the page has no API. `concierge look <profile> <url>` prints the page's text and takes `--click`, `--picture`, `--html` and `--files`.
+Without an API: `concierge look <profile> <url>` prints the text; `--click`, `--picture`, `--html`, `--files`.
 
 ## Signing in
 
-Only the person types a password. `concierge check <profile> <url>` says whether an address opens signed in.
-
-`concierge sign-in <profile> <url>` opens a window on the person's screen until they close it, so first ask, naming site and profile.
+Only the person types a password. `concierge check <profile> <url>` says whether an address opens signed in. `concierge sign-in <profile> <url>` opens a window on their screen until they close it: ask first, naming site and profile.
 
 ## Refusals
 
-After 401, 403, a captcha, or a run that ends at 429 or 503, stop: no second try, no way round. Say what refused.
+After 401, 403, a captcha, 429 or 503 ending a run: no second try, no way round. Say what refused.
 
 ## Changes need a yes
 
-Concierge reads and has no command for a change yet. Before anything changes on a page, get the person's yes to exactly that change. A click inside a script is not held back, so write no such click without that yes. Never mark such a request with `--reads` or `reads: true`.
+Change a page only with `write`: beside `script.mjs` goes `write.mjs`:
+
+```js
+export async function plan({ page, call, args, file }) {
+  return { what: ['the list "Tools" (12) gets the name "Spring"'], before: { name: 'Tools' } };
+}
+export async function change({ call, args, file, done }) {
+  await call(url, { method: 'POST', body });
+  await done({ renamed: 12 });
+  return 'the list is renamed';
+}
+```
+
+`plan` only reads; `file(path)` in `what` names a file going out, and in `change` gives its bytes. `concierge write <profile> <script> --<name> <value>` prints the plan, changes nothing and ends with 1. Show the person all of `what`. Never type `concierge write --yes "<folder>"` before they said yes to exactly that. A plan works once; after a failure look at `done.json` and the page.
+
+Never change anything through `run`, `--reads` or `reads: true`.
+
+## Scripts that run by themselves
+
+`concierge serve` runs what `config.json` names under `schedules`; `concierge schedules` shows faults. Add one, or `schedules resume <profile>` after signed out or refused, only when the person asks.
 
 ## Exit codes
 
-- 0: done.
-- 1: failed, or a click was held back.
-- 2: wrong command.
-- 3: signed out. Ask the person to sign in.
-- 4: the page refused.
-- 75: the browser stayed busy (`concierge turns <profile>` says who has it), or its computer did not answer.
-- 130, 143: stopped from outside.
+0 done · 1 failed, or nothing changed yet · 2 wrong command · 3 signed out: ask the person to sign in · 4 refused · 75 busy (`concierge turns <profile>`), or no answer · 130, 143 stopped.
 
 ## Faults
 

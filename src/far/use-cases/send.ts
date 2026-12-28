@@ -3,7 +3,7 @@ import { asItIs, safe, safeText, type Safe } from '../../shared/domain/secrets.t
 import { folderLabel, isPlainName } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
-import type { Program } from '../ports/program.ts';
+import type { Program } from '../../shared/ports/program.ts';
 import type { Parts } from '../domain/parts.ts';
 import { COMPUTER, FOLDER } from '../domain/talk.ts';
 import type { Line, Wire } from '../ports/wire.ts';

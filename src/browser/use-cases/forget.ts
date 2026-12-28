@@ -4,7 +4,7 @@ import { badName, finishForgotten, noProfile, turnOf, type Command } from './com
 
 export type Forget = { yes?: boolean; wait?: number };
 
-export async function forget(command: Command, name: string, { yes, wait }: Forget): Promise<Outcome> {
+export async function forget(command: Command, name: string, { yes, wait }: Forget, alsoDrop: (name: string) => Promise<void>): Promise<Outcome> {
   const { profiles, queue, browser } = command;
   const bad = badName(name);
   if (bad) return failed(bad);
@@ -32,6 +32,8 @@ export async function forget(command: Command, name: string, { yes, wait }: Forg
     try {
       await turn.letTabsFinish();
       await browser.end(name);
+      // Before the profile goes: after it, no forget would come back for this.
+      await alsoDrop(name);
       const points = await profiles.setAside(name);
       if (points !== null) kept.push(safe`"${name}" was a link: the link is gone, and what is in ${points} stays`);
       await profiles.dropSettings(name);

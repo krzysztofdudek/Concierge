@@ -283,7 +283,7 @@ test('status on the computer with the browser says whether serve runs and which 
   await two.later(1000);
   const connected = await status();
   assert.equal(connected.code, 0, connected.out);
-  assert.match(connected.out, /; "concierge serve" runs: attic connected, den not connected\n$/);
+  assert.match(connected.out, /\. "concierge serve" runs: attic connected, den not connected\n$/);
   two.net.cut();
   await two.later(100);
   assert.match((await status()).out, /attic not connected, den not connected/);

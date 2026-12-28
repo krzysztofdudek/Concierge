@@ -9,7 +9,7 @@ import { makeComputer } from '../../../sim/ports/computer.ts';
 import { serve } from '../../../sim/server/server.ts';
 import { village } from '../../../sim/worlds/village.ts';
 import { chromiumBrowser } from '../../../src/browser/adapters/browser/chromium.ts';
-import type { Answered, Browser, Session, Tab } from '../../../src/browser/ports/browser.ts';
+import type { Answer, Answered, Browser, Came, Session, Tab } from '../../../src/browser/ports/browser.ts';
 import { systemClock } from '../../../src/shared/adapters/clock/system.ts';
 import { borrowedBrowsers, carriedNames, got, lives, marked, looked, neverReady, scratch } from '../../driver/real.ts';
 
@@ -78,6 +78,22 @@ function contract(side: string, make: () => Promise<Side>) {
     tab.listen({ asked: (request) => scrolled.push(request.address) });
     while (await tab.scroll()) await tab.settled();
     assert.ok(scrolled.includes(at('/api/tools?page=2')));
+  });
+
+  on('a question by the browser itself carries the cookies only when told, bytes go as they are, and a redirect that leads away is the answer', async (tab, at) => {
+    const bytes = new TextEncoder().encode('raw bytes');
+    const searched = (answer: Came<Answer>) => (answer.came ? JSON.parse(answer.text).asked : answer.why);
+    const direct = (path: string, credentials: 'include' | 'same-origin', body?: Uint8Array) =>
+      tab.direct({ address: at(path), method: body ? 'POST' : 'GET', headers: {}, ...(body ? { body } : {}), credentials });
+    assert.equal(searched(await direct('/api/search', 'same-origin', bytes)), 'raw bytes');
+    await open(tab, at('/'));
+    assert.equal(searched(await tab.ask({ address: at('/api/search'), method: 'POST', headers: {}, body: bytes, credentials: 'same-origin' })), 'raw bytes');
+    const { email, password } = village.site.account;
+    await tab.direct({ address: at('/sign-in'), method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `${new URLSearchParams({ email, password })}`, credentials: 'include' });
+    const status = async (answer: Promise<Came<Answer>>) => { const got = await answer; return got.came ? [got.status, new URL(got.address).pathname] : got.why; };
+    assert.deepEqual(await status(direct('/files/members.csv', 'include')), [200, '/files/members.csv']);
+    assert.deepEqual(await status(direct('/files/members.csv', 'same-origin')), [200, '/sign-in']);
+    assert.deepEqual(await status(direct('/to-here', 'include')), [302, '/notes']);
   });
 
   on('what a click would send is held back once armed, and goes out before', async (tab, at) => {
@@ -168,7 +184,11 @@ function contract(side: string, make: () => Promise<Side>) {
     const before = reachedElsewhere!.length;
     const reached = () => reachedElsewhere!.slice(before).map((hit) => hit.path);
     const kept: string[] = [];
-    await guarded.guard(async (address) => new URL(address).port !== new URL(elsewhere).port, (address) => kept.push(new URL(address).pathname));
+    const windowKept = Promise.withResolvers<void>();
+    await guarded.guard(async (address) => new URL(address).port !== new URL(elsewhere).port, (address) => {
+      kept.push(new URL(address).pathname);
+      if (kept.at(-1) === '/from-window') windowKept.resolve();
+    });
     const beside = origin.replace('127.0.0.1', 'localhost');
     type Page = { evaluate(code: string): Promise<unknown>; frames(): { url(): string; evaluate(code: string): Promise<unknown> }[] };
     const page = guarded.scriptPage() as Page;
@@ -179,8 +199,9 @@ function contract(side: string, make: () => Promise<Side>) {
     await page.evaluate(`fetch('${elsewhere}/from-page').catch(() => {})`);
     await page.evaluate(`new Promise((done) => { new WebSocket('${elsewhere.replace('http', 'ws')}/socket').onclose = done; })`);
     await page.evaluate(`const link = document.createElement('a'); link.href = '${elsewhere}/from-window'; link.target = '_blank'; link.textContent = 'Away'; document.body.prepend(link);`);
-    assert.equal(await guarded.click('Away'), true);
-    await guarded.settled();
+    // The script clicks, so that no limit of a click is in the way on a busy computer.
+    await page.evaluate(`document.querySelector('a[target=_blank]').click()`);
+    await windowKept.promise;
     assert.deepEqual(reached(), []);
     assert.deepEqual(kept.filter((path) => path !== '/favicon.ico').sort(), ['/from-frame', '/from-page', '/from-window', '/socket']);
     await person.open(`${origin}/`);
@@ -197,6 +218,17 @@ function contract(side: string, make: () => Promise<Side>) {
     assert.deepEqual(reached(), ['/persons', '/persons-frame', '/persons-worker']);
     await guarded.close();
     await person.close();
+  });
+  if (side === 'real') test('real browser: a tab that closes takes the windows that it opened, one that is not yet reported too', async () => {
+    await ready();
+    const tab = await session.tab({ pid: process.pid });
+    await tab.open(`${made.origin}/`);
+    const page = tab.scriptPage() as { evaluate(code: string): Promise<unknown> };
+    await page.evaluate(`const one = window.open('/hours'); window.open('/hours', '_blank', 'noopener'); one.open('/rules');`);
+    await tab.close();
+    const later = await made.browser.running('p') as Session;
+    assert.equal(later.tabCount(), 0);
+    await later.leave();
   });
   test(`${side} browser: a later command closes the tabs of one that is gone, and no other`, async () => {
     await ready();

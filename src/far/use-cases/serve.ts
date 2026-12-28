@@ -2,10 +2,10 @@ import { done, failed, firstLine, refuse, type Outcome } from '../../shared/doma
 import { asItIs, safe, safeText, type Safe } from '../../shared/domain/secrets.ts';
 import { isPlainName } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
-import { computersOf, type Computer } from '../domain/computers.ts';
+import { computersOf, scheduled, type Computer } from '../domain/computers.ts';
 import { argvOf, partsOf, type Parts } from '../domain/parts.ts';
 import { BEAT, COMPUTER, FOLDER, older, PIECE, SILENT, WIRE } from '../domain/talk.ts';
-import type { Program, Running } from '../ports/program.ts';
+import type { Program, Running } from '../../shared/ports/program.ts';
 import type { Line, Over, Wire } from '../ports/wire.ts';
 import { heard, type Heard } from './heard.ts';
 
@@ -29,11 +29,16 @@ const base64 = (bytes: Uint8Array): string => {
 };
 
 /** Holds a line to each computer of `config.json` and runs what they ask, until it is stopped. */
-export async function serve(at: Serving): Promise<Outcome> {
+/** `beside` is what else this `serve` does until it is stopped; it begins once no other one runs. */
+export async function serve(at: Serving, beside: () => Promise<void> = async () => {}): Promise<Outcome> {
   const { clock, program, wire, say } = at;
   if (!(await program.claim())) return failed(refuse('failed', safe`another "concierge serve" runs on this computer`));
   await endLeft();
   await program.clean();
+  const other = beside();
+  // Only a fault of it ends this loop.
+  const broke = other.then(() => new Promise<never>(() => {}));
+  broke.catch(() => { /* heard by the loop below */ });
   const links = new Map<string, Link>();
   const running = new Set<Promise<void>>();
   let computers: Computer[] = [];
@@ -44,7 +49,7 @@ export async function serve(at: Serving): Promise<Outcome> {
   async function settings() {
     const read = await program.settings();
     const { computers: listed, problems } = 'broken' in read ? { computers, problems: [read.broken] } : computersOf(read.config);
-    const trouble = problems.join('; ') || (listed.length ? '' : 'config.json names no computer under "computers"');
+    const trouble = problems.join('; ') || (listed.length || ('config' in read && scheduled(read.config)) ? '' : 'config.json names no computer under "computers"');
     if (trouble !== lastSaid && trouble) say(safe`${trouble}`);
     lastSaid = trouble;
     computers = listed;
@@ -207,9 +212,10 @@ export async function serve(at: Serving): Promise<Outcome> {
       await program.note(connected);
       written = JSON.stringify(connected);
     }
-    await Promise.race([clock.wait(news, clock.now() + TICK), ...running]);
+    await Promise.race([clock.wait(news, clock.now() + TICK), broke, ...running]);
   }
   for (const link of links.values()) drop(link);
   await Promise.all(running);
+  await other;
   return done();
 }

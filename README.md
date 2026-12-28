@@ -1,6 +1,6 @@
 # Concierge
 
-A signed-in browser for coding agents. You sign in once in an ordinary window. After that an agent can read pages that have no API for it, and it keeps what it learned about each page as a script.
+A signed-in browser for coding agents. You sign in once in an ordinary window. After that an agent can read pages that have no API for it, change them after your yes, and keep what it learned about each page as a script.
 
 ## Why
 
@@ -44,6 +44,9 @@ It saves all 100 quotes, and the next time nobody has to look at the page again.
 | `ask` | asks one address of the page's API and prints the answer |
 | `run` | runs a learned script |
 | `scripts` | lists the learned scripts and what each one does |
+| `write` | plans a change of a page, and does it after your yes |
+| `schedules` | lists the scripts that run by themselves, and lets resting ones go on |
+| `serve` | runs scripts at their times, and serves your other computers |
 | `check` | says which addresses open signed in |
 | `turns` | says who has the browser and who waits |
 | `close` | ends the browser |
@@ -51,6 +54,19 @@ It saves all 100 quotes, and the next time nobody has to look at the page again.
 | `status` | says whether Concierge works |
 
 `concierge help` has the rest. Your scripts lie in a folder of yours. I keep mine in a private repository.
+
+## Changing something on a page
+
+```
+concierge write <profile> <script> --name "Spring"
+concierge write --yes "<the folder it printed>"
+```
+
+The first command prints what would change and changes nothing. The agent shows you those sentences. The second one does it, once, and only if the page still says the same. Concierge cannot know who typed `--yes`, so this stops a mistake and nothing more.
+
+## Scripts that run by themselves
+
+Name a script and how often in `config.json`, and keep `concierge serve` running. When a script fails, your command is called once for that fault, and not again at the runs that fail after it. A run that works ends the fault. After a sign-out or a refusal the schedule rests until `concierge schedules resume <profile>` or a sign-in. `concierge help` shows the settings.
 
 ## From another computer
 
@@ -74,7 +90,7 @@ On the laptop it names who may ask, and for which profiles:
 
 ## What it will not do
 
-- **It reads.** A click that would send something to the site is held back, unless the agent says that the request only reads. This stops a mistake. It does not stop an agent that wants to get round it.
+- **It reads unless you said yes.** A change goes through `write`. Elsewhere a click that would send something to the site is held back, unless the agent says that the request only reads. This stops a mistake. It does not stop an agent that wants to get round it.
 - **It stops when a page says no.** After a refusal or a captcha the command ends. It does not try again. When a site says "too many requests" or "not now", a script asks again three times at most, and waits up to five minutes when the site asks for it. Between two requests that a script sends to one site it pauses, and so does `look` between two files, so that your account does not get blocked.
 - **Your sign-ins stay on your computer.** Passwords, cookies and tokens are left out of what the commands print. A picture or the text of a page shows what you would see there, so treat the results as you treat the page.
 - **It brings no scripts for mail, chat or any company's system.** You or your agent write those for the pages you use.

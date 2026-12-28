@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fault } from '../../domain/fault.ts';
 import { folderLabel, isPlainName } from '../../domain/names.ts';
@@ -16,6 +16,8 @@ async function unused(wanted: string, all: string): Promise<string> {
   }
 }
 
+let written = 0;
+
 export const diskResults = (home: string, clock: Clock): Results => ({
   async folder(label, out) {
     const now = clock.now();
@@ -28,8 +30,29 @@ export const diskResults = (home: string, clock: Clock): Results => ({
       async write(name, data) {
         if (!isPlainName(name)) throw fault(`"${name}" is not a plain file name`);
         const file = join(path, name);
-        await writeFile(file, data, { mode: 0o600 });
+        // Aside and renamed, so that a command that is killed or a disk that is full never leaves half of a file.
+        const aside = `${file}.${process.pid}.${written++}.tmp`;
+        try {
+          await writeFile(aside, data, { mode: 0o600 });
+          await rename(aside, file);
+        } catch (e) {
+          await rm(aside, { force: true });
+          throw e;
+        }
         return file;
+      },
+      async names() {
+        return (await readdir(path)).sort();
+      },
+      async read(name) {
+        if (!isPlainName(name)) throw fault(`"${name}" is not a plain file name`);
+        try { return await readFile(join(path, name), 'utf8'); } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+          throw e;
+        }
+      },
+      async remove() {
+        await rm(path, { recursive: true, force: true, maxRetries: 5 });
       },
     };
   },

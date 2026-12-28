@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -23,6 +24,12 @@ function contract(side: string, make: (t: TestContext) => Side) {
     assert.equal(await read(file), 'text');
     assert.match(folder.path, /look-a\.example$|look a\.example$/);
     assert.equal((await results.folder('x', named)).path, named);
+    assert.deepEqual(await folder.names(), ['page.txt']);
+    assert.deepEqual([await folder.read('page.txt'), await folder.read('none')], ['text', null]);
+    const empty = await results.folder('empty');
+    await empty.write('result.json', asItIs('{}'));
+    await empty.remove();
+    await assert.rejects(read(join(empty.path, 'result.json')).then((text) => { if (text === 'undefined') throw new Error('gone'); }));
   });
   test(`${side} results: two runs of the same name in the same second get a folder each`, async (t) => {
     const { results } = make(t);
@@ -48,4 +55,13 @@ contract('real', (t) => {
   const home = scratch(t);
   // A clock that stands still: every run is in the same second.
   return { results: diskResults(home, { ...systemClock(), now: () => 0 }), named: join(home, 'named'), read: (file) => readFile(file, 'utf8') };
+});
+
+test('real results: a file is written aside and renamed, so that there is never half of it', async (t) => {
+  const folder = await diskResults(scratch(t), systemClock()).folder('x');
+  const file = await folder.write('result.json', asItIs('one'));
+  const first = statSync(file).ino;
+  await folder.write('result.json', asItIs('two'));
+  assert.notEqual(statSync(file).ino, first);
+  assert.deepEqual(await folder.names(), ['result.json']);
 });

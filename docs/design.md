@@ -64,7 +64,7 @@ The person signs in once. The agent looks for what the page itself asks its serv
 
 - One command at a time has the browser of a profile. The oldest goes first. Two profiles do not wait for each other.
 - A command that waits says for whom: `waits for the browser: run quotes (process 4711) since 14:05:10 has it`. After an hour, or `--wait <minutes>`, it ends with 75.
-- A script calls `step()` between its steps; there a waiting command goes in between, and the script goes on where it was.
+- A script calls `step()` between its steps; there a waiting command goes in between, and the script goes on where it was. Another run of the same script in the same profile does not: it waits until this one has ended.
 - A command that died leaves nothing behind that holds up the next one, and the next one closes the tabs it left.
 
 ## Looking at a page
@@ -106,13 +106,59 @@ A script is a folder: `script.mjs`, and `About.md` with what it does, which page
 ## Reading, writing, refusals
 
 - **It reads.** `call`, `look` and `requests` send GET and HEAD, and anything else only when the agent says that it reads. What a page sends by itself while it loads or is scrolled goes out as in any browser. This guards against a mistake of an agent, not against somebody who wants to get round it: a script can click in its page, a click there is not held back, and its author answers for it.
-- **A write** goes through a word of its own, `write`, which names exactly the thing, needs the person's yes to exactly that, works once, and saves what was there before. `(not built yet)`
+- **A write** goes through `write`, in two steps, with a yes of the person between them. See "Changing something on a page".
 - **A refusal ends the run.** After 401, 403 or a captcha, on the page itself, after a click or in a `call`, there is no second try. The message says what refused. Where the browser had no window, it says that the profile can keep one; when that is refused too, Concierge stops and says so. A 401 or 403 to a request that the page itself sends to its own site is named under `missing`, for many pages live with one. A 429 there ends the run.
 - **It goes gently, so that no account gets blocked.** This is built in, and no script has to think of it. The pace holds within one command.
   - `call` and the files of `look` ask one site one thing at a time, with half a second between an answer and the next question. `call(url, { pause: 2000 })` makes it longer. Nothing makes it shorter than 0.3 seconds.
   - At "too many" (429) or "not now" (503) a `call`, and a file of `look`, waits as long as the answer says in `Retry-After`, or 30 seconds (the longest, where the header came more than once), says so in a line, and asks again, three times at most. An answer that asks for more than five minutes ends the run at once and says for how long, because coming back sooner would make it worse. After the third time the page has refused.
   - A script sends 500 requests by `call` at most in one `run`, unless `--most <n>` says otherwise; what the page asks by itself is not counted. The one after ends the run, and `missing` says so. What was saved stays.
   - `result.json` says how many requests the script sent, to which site, and how often it had to wait.
+
+## Changing something on a page
+
+A message to send, a field to change, a file to put somewhere: `write` does it, and only on the computer with the browser.
+
+```
+$ concierge write garden rename-list --list 12 --name "Spring"
+this would change the page:
+  the list "Tools" (12) gets the name "Spring"
+before:  /home/you/.oma/concierge/data/results/2027-05-12 10.15.02 rename-list/before.json
+Nothing is changed. After the person's yes to exactly this: concierge write --yes "/home/you/.../2027-05-12 10.15.02 rename-list"
+$ concierge write --yes "/home/you/.../2027-05-12 10.15.02 rename-list"
+changed: the list "Tools" (12) has the name "Spring"
+```
+
+- A script that writes says so: beside `script.mjs` lies `write.mjs`, and it exports two functions. `plan` only reads. It gives back `what`, the sentences that the person says yes to, and `before`, what stands there now. `change` does it, and gives back what it did. `run` knows nothing of `write.mjs`, and `scripts` marks such a script with "changes the page".
+- The first step runs `plan`, held to reading like `run`. It saves `what`, `before` and the arguments, and ends with 1, because nothing is done yet. `what` and `before` are printed, saved and compared exactly as they are, with nothing replaced by `REDACTED`: the person has to see the very words that go out.
+- **The yes is to exactly these sentences.** The agent shows them to the person, whole, in the way the person is asked where it works. Concierge does not ask the person and cannot know who typed `--yes`. This stops a mistake, not somebody who means harm. A file that goes out is named in `what` by Concierge itself, when `plan` gives it as `file(path)`: its name, its size and the beginning of its SHA-256. `change` gets the bytes of that very file, or nothing when it is another one by now.
+- The second step runs `plan` once more with the same arguments. When `what` or `before` is not the same as then, it changes nothing, says what differs, and a new first step is needed.
+- **It works once.** The plan is marked as used before `change` begins, and a used plan ends with 2, also when the page had changed or `change` failed: then nobody knows how much of it arrived, and `result.json` says so. It says so from before `change` begins, so a command that was killed leaves that behind. A second yes leaves the results of the first as they are. The plan holds the whole path of its script. A folder that holds a plan takes no second one: 2. `result.json` and `done.json` are written aside and renamed, so there is never half of one.
+- `change` may send what it needs through `call(url, { method, body })`, where a body may be bytes, and through the page. The pace holds. After 429 or 503 it does not ask again: it cannot know whether the first one arrived. With `done(entry)` it writes down each thing as soon as it is done, so that after a failure in the middle `done.json` says what to look at or to take back. A `call` that changes and names a `page` always opens it, so that nothing is sent twice.
+- `before.json` stays with the results. Concierge does not undo; whoever wants it back writes a plan that puts it back.
+- From another computer `write` ends with 2.
+
+## Scripts that run by themselves
+
+`serve` also runs learned scripts at their times, on the computer with the browser. `config.json` names them:
+
+```json
+{ "schedules": { "new-tools": { "profile": "garden", "script": "new-tools", "args": { "days": 1 },
+                                "every": "5m", "between": "Mon-Fri 06:00-18:00" } },
+  "alarm": ["/home/you/bin/tell-an-agent"] }
+```
+
+- Each run is a `run` like any other: it waits for its turn, two minutes at most, keeps the pace, and leaves its results in `data/results/`. A run that saved nothing and found no fault leaves no folder. Two runs of one schedule never go at once. What was missed while the computer slept is run once, not once for each time. A last run that lies in the future, as after a clock that was set back, counts for nothing. In `args`, `false` leaves the argument out and `true` is the bare flag.
+- Only `run` can be scheduled, never `write`. A click or a `reads: true` in such a script is its author's to answer for, as in any `run`.
+- **One alarm for one fault.** When a run fails, `serve` starts the command under `alarm`, with the name of the schedule and a folder as its last two arguments. In the folder lie the results, if there are any, and what the run said. The alarm counts as sent when its command ends with 0; until then it is tried again with the next failure, and for a resting schedule at the times it would have run. After that no second one goes out while the fault lasts. A run that works ends the fault. What the alarm does is the person's: start an agent, show a notice. It lives on by itself, and `serve` never ends it.
+- **What is a fault:** every end but 0 and 75, a run that something else ended, and one that lasts longer than an hour of the time the computer was awake. So is whatever keeps `serve` from starting a run or from writing down how it went: a full disk, a `result.json` that is not whole, a note of the schedules that cannot be written. It is a fault of that schedule alone, and `serve` and the other schedules go on. Where no folder could be made, the alarm's second argument is empty. A broken note counts as none: `serve` puts it aside and names it in its log. A script throws when a part that it must have did not come: `missing` alone is no fault. A busy browser (75) is none, unless twelve runs in a row found it busy.
+- After 3 or 4, signed out or refused, every schedule of that profile that asked the same site rests, and it is one fault with one alarm. `concierge schedules resume <profile>` lets them go on and closes the fault, and so does a `sign-in` in that profile that ended. Asking a site again and again after a no is what gets an account blocked.
+- `schedules` lists them, each with its last run, the next one, and whether a fault is open or it rests. `status` ends with 1 while one is open.
+- `serve` runs also when no other computer is named.
+
+### What a script keeps between two runs
+
+- `memory` holds what the script put there the last time, plain data, for each profile and script by itself: `memory.seen = [...]`. It is written when the script ends well, so after a failure the same things come again rather than get lost. It is read once the script has its turn, and two runs of one script in one profile never go at once. To hand things on, a script saves them; the other program takes them from the results and removes the folder. Nothing else removes a folder in which something was saved.
+- `call(url, { like, page: '<address>' })` opens that page only when it must. The headers that the page sent are kept in `data/local/`, as safe as the sign-in itself, and the next run asks with them at once, without a page. When the site then says 401, the page is opened once for new headers, and only a second 401 ends the run. The kept headers of a profile go after any refusal and when a `sign-in` in it has ended. No answer that a script or `ask` gets carries `set-cookie`. `page` needs `like`. So a job every five minutes does not load a heavy page 144 times a day, or show the person as online.
 
 ## What a command ends with
 
@@ -122,14 +168,14 @@ A script is a folder: `script.mjs`, and `About.md` with what it does, which page
 
 ```
 $ concierge status
-concierge 0.2.1 works: 2 profiles, home (its browser runs), work
+concierge 0.3.0 works: 2 profiles: home (signed in once, its browser runs); work (signed in once)
 $ concierge status
-concierge 0.2.1 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
+concierge 0.3.0 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
 ```
 
-A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.2.1 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
+A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.3.0 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
 
-A profile in which nobody signed in yet is named as such also when others work: `concierge 0.2.1 works: 2 profiles, home (its browser runs), work (nobody signed in yet)`. It ends with 0 then.
+Every profile has its own words after its name, so that none is read as true of another: `concierge 0.3.0 works: 2 profiles: home (signed in once, its browser runs); work (nobody signed in yet)`. It ends with 0 while one profile is signed in. "Signed in once" and not "signed in", for only `check` knows whether the sign-in still holds.
 
 When the last start of Chromium failed for want of a system library or of a sandbox, `status` says so with what mends it and ends with 1. It starts nothing to know it: the failed start leaves a note beside the profiles, and the next good one takes it away.
 
@@ -137,7 +183,7 @@ On the computer with the browser, when `computers` in `config.json` names others
 
 ```
 $ concierge status
-concierge 0.2.1 works: 2 profiles, garden, home; "concierge serve" runs: attic connected, den not connected
+concierge 0.3.0 works: 2 profiles: garden (signed in once); home (signed in once). "concierge serve" runs: attic connected, den not connected
 ```
 
 A computer that is not connected is named and is not broken. A `serve` that does not run is: `status` ends with 1 and says how it is started.
@@ -185,4 +231,3 @@ In the skill: an agent elsewhere that found something worth keeping hands over t
 
 ## Later, one line each
 - A site that refused is remembered, so that no other command asks it again at once. `(not built yet)`
-- A script runs on a schedule; when it fails, one agent looks for the cause and no second one starts. `(not built yet)`

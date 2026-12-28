@@ -136,7 +136,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   const cookieOf = (address: string) => cookies().get(originOf(address));
 
   function heard(address: string, sends: Sends, sent: { navigation?: boolean; first?: string; site?: string | null; dull?: boolean; body?: string }): Heard {
-    const headers: Record<string, string> = { accept: '*/*', 'user-agent': 'Simulated', ...sends.headers, ...(cookieOf(address) ? { cookie: cookieOf(address)! } : {}) };
+    const headers: Record<string, string> = { accept: '*/*', 'user-agent': 'Simulated', ...(cookieOf(address) ? { cookie: cookieOf(address)! } : {}), ...sends.headers };
     return {
       id: ++ids,
       method: sends.method,
@@ -152,7 +152,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   }
 
   /** One request and, unless it is held back, its answer. */
-  async function send(address: string, sends: Sends, sent: Parameters<typeof heard>[2] & { quiet?: boolean } = {}): Promise<{ request: Heard; response: Response | null; kept?: boolean }> {
+  async function send(address: string, sends: Sends, sent: Parameters<typeof heard>[2] & { quiet?: boolean; direct?: boolean } = {}): Promise<{ request: Heard; response: Response | null; kept?: boolean }> {
     const body = sent.body ?? (sends.body === undefined ? undefined : JSON.stringify(sends.body));
     const request = heard(address, sends, { ...sent, ...(body === undefined ? {} : { body }) });
     // A file is fetched beside the page, so its listeners hear nothing of it.
@@ -166,7 +166,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     if (armed && !allows(sends.method, address)) { held.push(request); return { request, response: null }; }
     await there('answer');
     const url = new URL(address);
-    computer.reached.push({ method: sends.method, address, command: pid });
+    computer.reached.push({ method: sends.method, address, command: pid, ...(sent.navigation ? { navigation: true } : {}), ...(sent.direct ? { direct: true } : {}), ...(body === undefined ? {} : { body }) });
     const headers = await request.headers();
     const response: Response = url.origin === computer.origin || url.origin === computer.sibling
       ? answer(computer.site, { method: sends.method, path: url.pathname + url.search, headers, ...(body === undefined ? {} : { body }) }, computer)
@@ -244,6 +244,9 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     };
   }
 
+  // The made-up site reads text, and so do the checks of a world.
+  const read = (body: string | Uint8Array | undefined) => (body instanceof Uint8Array ? new TextDecoder().decode(body) : body);
+
   async function ask({ address, method, headers, body, credentials, mode, redirect }: Ask) {
     await there('ask');
     const answeredWith = question(address);
@@ -252,7 +255,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       const cross = originOf(at) !== originOf(now.address);
       if (cross && mode === 'same-origin') return { came: false as const, why: 'the request may not leave the site' };
       const sent = credentials === 'include' || !cross ? headers : { ...headers, cookie: '' };
-      const { response } = await send(at, { method, path: at, headers: sent }, body === undefined ? {} : { body });
+      const { response } = await send(at, { method, path: at, headers: sent }, body === undefined ? {} : { body: read(body)! });
       if (!response) return { came: false as const, why: 'held back' };
       const next = response.headers.location;
       if (!next) {
@@ -261,6 +264,24 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       }
       if (redirect === 'error') return { came: false as const, why: 'a redirect' };
       at = new URL(next, at).href;
+    }
+    return { came: false as const, why: 'too many redirects' };
+  }
+
+  async function direct({ address, method, headers, body, credentials }: Ask) {
+    await there('ask');
+    const answeredWith = question(address);
+    let at = address;
+    for (let hop = 0; hop < 5; hop++) {
+      const sent = credentials === 'include' ? headers : { ...headers, cookie: '' };
+      const { response, kept } = await send(at, { method, path: at, headers: sent }, { ...(body === undefined ? {} : { body: read(body)! }), quiet: true, direct: true });
+      if (kept) { fence!.kept(at, false); return { came: false as const, why: 'kept back' }; }
+      if (!response) return { came: false as const, why: 'held back' };
+      const next = response.headers.location;
+      const to = next ? new URL(next, at).href : null;
+      if (to && originOf(to) === originOf(address)) { at = to; continue; }
+      answeredWith(response.status, response.headers['retry-after'] ?? null);
+      return { came: true as const, status: response.status, address: to ?? at, headers: response.headers, text: response.body };
     }
     return { came: false as const, why: 'too many redirects' };
   }
@@ -332,6 +353,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     },
     async scrollToTop() { await there(); },
     ask,
+    direct,
     async holdBack(allowed) {
       await there();
       allows = allowed;

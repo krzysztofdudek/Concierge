@@ -26,7 +26,7 @@ test('status waits for a profile, then for a sign-in, then works and says whose 
   assert.equal(await signing.done, 0);
   await world.run('look', 'home', at('/'));
   const works = await world.run('status');
-  assert.deepEqual([works.code, works.out, works.err], [0, `${says} works: 2 profiles, home (its browser runs), work (nobody signed in yet)\n`, '']);
+  assert.deepEqual([works.code, works.out, works.err], [0, `${says} works: 2 profiles: home (signed in once, its browser runs); work (nobody signed in yet)\n`, '']);
 });
 
 test('status says what is broken and what mends it, and that Chromium is still to be fetched is not', async () => {
@@ -187,9 +187,9 @@ test('status names the profiles in which nobody signed in, also when others work
   world.computer.fetched = true;
   const status = await world.run('status');
   assert.equal(status.code, 0, status.out);
-  assert.match(status.out, /works: 2 profiles, home, work \(nobody signed in yet\)\n$/);
+  assert.match(status.out, /works: 2 profiles: home \(signed in once\); work \(nobody signed in yet\)\n$/);
   await world.run('look', 'work', `${village.origin}/`);
-  assert.match((await world.run('status')).out, /work \(its browser runs, nobody signed in yet\)/);
+  assert.match((await world.run('status')).out, /; work \(nobody signed in yet, its browser runs\)/);
 });
 
 test('status says that the last start of Chromium lacked something, until a start succeeds', async () => {

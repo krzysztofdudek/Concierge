@@ -1,5 +1,5 @@
 import type { Kind, Outcome } from '../../shared/domain/refusal.ts';
-import { safe, type Safe } from '../../shared/domain/secrets.ts';
+import { joined, safe, type Safe } from '../../shared/domain/secrets.ts';
 import { VERSION } from '../../shared/domain/version.ts';
 import type { Command } from './command.ts';
 
@@ -24,10 +24,7 @@ export async function status({ profiles, browser }: Command): Promise<Outcome> {
   const [first] = names;
   if (first === undefined) return waits(safe`there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"`);
   if (!listed.some((one) => one.signedIn)) return waits(safe`nobody has signed in yet. "concierge sign-in ${first} <address>"`);
-  let line = safe`works: ${names.length} ${names.length === 1 ? 'profile' : 'profiles'}`;
-  for (const { name, runs, signedIn } of listed) {
-    const notes = [runs && 'its browser runs', !signedIn && 'nobody signed in yet'].filter(Boolean).join(', ');
-    line = notes ? safe`${line}, ${name} (${notes})` : safe`${line}, ${name}`;
-  }
-  return says(safe`${line}${fetches}`);
+  // Every profile has words of its own: words after one name alone were read as true of the names beside it too.
+  const each = listed.map(({ name, runs, signedIn }) => safe`${name} (${signedIn ? 'signed in once' : 'nobody signed in yet'}${runs ? safe`, its browser runs` : safe``})`);
+  return says(safe`works: ${names.length} ${names.length === 1 ? 'profile' : 'profiles'}: ${joined(each, '; ')}${fetches}`);
 }

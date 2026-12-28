@@ -8,7 +8,8 @@ import { openPage, watch } from '../../browser/use-cases/watch.ts';
 import { done, failed, firstLine, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, safeHtml, safeJson, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
 import type { Results } from '../../shared/ports/results.ts';
-import { click, holdOf, scrollThrough } from './page.ts';
+import { click, holdOf } from './page.ts';
+import { scrollThrough } from '../../browser/use-cases/scroll.ts';
 
 export type Asking = { like?: string; click?: string[]; reads?: string[]; out?: string; wait?: number };
 

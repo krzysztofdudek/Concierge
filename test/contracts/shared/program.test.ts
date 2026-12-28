@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { makePace } from '../../../sim/pace.ts';
 import { makeComputer } from '../../../sim/ports/computer.ts';
-import { simulatedProgram } from '../../../sim/ports/far/program.ts';
+import { simulatedProgram } from '../../../sim/ports/shared/program.ts';
 import { village } from '../../../sim/worlds/village.ts';
-import { localProgram } from '../../../src/far/adapters/program/local.ts';
-import type { Program } from '../../../src/far/ports/program.ts';
+import { localProgram } from '../../../src/shared/adapters/program/local.ts';
+import type { Program } from '../../../src/shared/ports/program.ts';
 import { systemClock } from '../../../src/shared/adapters/clock/system.ts';
 import { carriedNames, got, lives, marked, scratch } from '../../driver/real.ts';
 
@@ -77,6 +77,13 @@ function contract(side: string, make: (t: TestContext) => Side) {
   });
 }
 
+function told(side: string, make: (t: TestContext) => { program: Program; command: string[] }) {
+  test(`${side} program: a command of the person is started with its words and says how it ended`, async (t) => {
+    const { program, command } = make(t);
+    assert.equal(await program.tell(command), 0);
+  });
+}
+
 contract('simulated', () => {
   const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   computer.spawn = ([out = '', ...words], heard) => {
@@ -108,6 +115,16 @@ process.stdout.write(words.join(',') + '\\nwaits\\n');
 process.stdin.resume();
 process.on('beforeExit', () => {});
 `;
+
+told('simulated', () => ({ program: simulatedProgram(makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 }), 1), command: ['alarm', 'one'] }));
+told('real', (t) => {
+  const home = scratch(t);
+  const marks = ['AGENT_SESSION_ID', 'AGENT_THREAD_ID', 'AI_AGENT', 'LC_AGENT_MARK'];
+  const env = { ...marked, XDG_SESSION_ID: '1', ...Object.fromEntries(marks.map((name) => [name, 'mark'])) };
+  // It ends with 0 only with its words whole, the person's own names there and no mark of a session.
+  const check = `const e = process.env; process.exit(process.argv[1] === 'two words' && e.API_TOKEN === 'mark' && e.XDG_SESSION_ID === '1' && !${JSON.stringify(marks)}.some((name) => name in e) ? 0 : 1)`;
+  return { program: localProgram({ home, user: home, env, command: [process.execPath], clock: systemClock(10), startOf: () => null }), command: [process.execPath, '-e', check, 'two words'] };
+});
 
 contract('real', (t) => {
   const home = scratch(t);

@@ -10,7 +10,8 @@ import { asItIs, safe, safeHtml, safeJson, safeText, safeUrl, type Safe } from '
 import { isSignInUrl } from '../../shared/domain/signin.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
 import { makePace, type Pace } from '../../browser/use-cases/pace.ts';
-import { click, heldRefusal, holdOf, scrollThrough } from './page.ts';
+import { click, heldRefusal, holdOf } from './page.ts';
+import { scrollThrough } from '../../browser/use-cases/scroll.ts';
 
 export type Look = { html?: boolean; picture?: boolean; files?: boolean; click?: string[]; reads?: string[]; out?: string; wait?: number };
 

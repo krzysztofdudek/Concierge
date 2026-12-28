@@ -13,9 +13,9 @@ export async function listScripts(command: Command & { library: Library; areas: 
   const unknown = name === null ? null : await known(command, name);
   if (unknown) return failed(unknown);
   const { folder, scripts } = await command.library.list(name, !!command.fence);
-  const out = scripts.map(({ name, about }) => {
+  const out = scripts.map(({ name, about, writes }) => {
     const { does, page } = about === null ? { does: 'has no About.md', page: '' } : parseAbout(about);
-    return safe`${name}\n${[page, does].filter(Boolean).map((line) => safe`    ${line}`).join('\n')}`;
+    return safe`${name}${writes ? safe` (changes the page)` : safe``}\n${[page, does].filter(Boolean).map((line) => safe`    ${line}`).join('\n')}`;
   });
   // Another computer is told on which computer they lie, not where.
   const where = command.fence ? safe`the folder of "${name}" on ‹computer›` : safe`${folder}`;
