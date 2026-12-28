@@ -1,6 +1,6 @@
 // What the tests of the real side need of this computer. The one place that may look again and again.
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -64,4 +64,26 @@ export async function looked(what: () => boolean, label: string): Promise<void> 
     if (n > 2000) throw new Error(`never saw ${label}`);
     await new Promise((done) => setTimeout(done, 10));
   }
+}
+
+/** Closes every tab of the browser of a profile, as a person who closes its window does, over the browser's own protocol. */
+export async function personCloses(profile: string): Promise<void> {
+  const { ws } = JSON.parse(readFileSync(join(profile, 'concierge.json'), 'utf8')) as { ws: string };
+  const talk = new WebSocket(ws);
+  await new Promise((open, broke) => { talk.onopen = open; talk.onerror = broke; });
+  let sent = 0;
+  const ask = <T>(method: string, params = {}) => new Promise<T>((answered) => {
+    const id = ++sent;
+    const hear = (message: MessageEvent) => {
+      const said = JSON.parse(String(message.data)) as { id?: number; result: T };
+      if (said.id !== id) return;
+      talk.removeEventListener('message', hear);
+      answered(said.result);
+    };
+    talk.addEventListener('message', hear);
+    talk.send(JSON.stringify({ id, method, params }));
+  });
+  const { targetInfos } = await ask<{ targetInfos: { targetId: string; type: string }[] }>('Target.getTargets');
+  for (const { targetId, type } of targetInfos) if (type === 'page') await ask('Target.closeTarget', { targetId });
+  talk.close();
 }

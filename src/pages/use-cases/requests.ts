@@ -2,7 +2,7 @@ import { fault } from '../../shared/domain/fault.ts';
 import type { Heard, Tab } from '../../browser/ports/browser.ts';
 import { openPage, watch } from '../../browser/use-cases/watch.ts';
 import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
-import { done, failed, isRefusal, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { done, failed, firstLine, isRefusal, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, safeBody, safeHtml, safeJson, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
 import type { Results } from '../../shared/ports/results.ts';
 import { click, holdOf, scrollThrough } from './page.ts';
@@ -42,7 +42,7 @@ export async function requests(command: Command & { results: Results }, name: st
       await hold.stop();
     }
   }).catch(async (e: unknown) => {
-    const why = safeText(String((e as Error).message ?? e));
+    const why = safeText(firstLine(e));
     const left = await command.results.folder(`requests ${new URL(address).hostname}`, options.out);
     await left.write('result.json', safeJson({ asked, got: [], missing: [why, ...missing] }));
     command.say(safe`written: ${left.path}`);

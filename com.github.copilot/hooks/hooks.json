@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "f=\"${PLUGIN_ROOT}/hooks/session-start.sh\"; if [ -f \"$f\" ]; then sh \"$f\" copilot; fi",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}

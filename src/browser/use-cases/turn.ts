@@ -13,6 +13,8 @@ export type Turn = {
   /** For what would pull the browser from under a script that waits between two of its steps, with its tabs open. */
   letTabsFinish(): Promise<void>;
   tabsWait(): Promise<boolean>;
+  /** Whether anybody else is in the queue. */
+  others(): Promise<boolean>;
   release(): Promise<void>;
 };
 
@@ -21,6 +23,7 @@ export type Turns = { queue: Queue; clock: Clock; say(line: Safe): void };
 export async function takeTurn({ queue, clock, say }: Turns, profile: string, what: string, waitMs: number): Promise<Turn | Refusal> {
   let place: Place | null = null;
   let said = '';
+  let gone = false;
 
   async function join(tabs: boolean, until: number): Promise<Refusal | null> {
     const mine = await queue.join(profile, what, tabs);
@@ -29,14 +32,16 @@ export async function takeTurn({ queue, clock, say }: Turns, profile: string, wh
     const got = await clock.wait(async () => {
       const state = await mine.state();
       ahead = state.ahead;
+      if ((gone = state.gone)) return true;
       if (state.first && !state.held && await mine.hold()) return true;
       const now = ahead ? safe`waits for the browser: ${describe(ahead)} has it` : safe``;
       if (now && now !== said) { say(now); said = now; }
       return false;
     }, until);
-    if (got) return null;
+    if (got && !gone) return null;
     await mine.leave();
     place = null;
+    if (gone) return refuse('wrong', safe`the profile "${profile}" was forgotten meanwhile`);
     return refuse('busy', safe`the browser is busy: ${ahead ? describe(ahead) : 'another command'} has it`);
   }
 
@@ -52,6 +57,9 @@ export async function takeTurn({ queue, clock, say }: Turns, profile: string, wh
     },
     async tabsWait() {
       return !!place && (await place.others()).some((one) => one.tabs);
+    },
+    async others() {
+      return !!place && (await place.others()).length > 0;
     },
     async letTabsFinish() {
       while (await turn.tabsWait()) await turn.yield();

@@ -2,6 +2,7 @@
 // disconnect. What is needed to attach again is in `concierge.json` in its profile.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { get } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { Browser as Chromium, BrowserContext, Frame, Page, Request, Response } from 'playwright-core';
@@ -50,6 +51,59 @@ function found(folder: string): BrowserState | null {
     if (pid && namesFolder(command, folder) && !command.includes(' --type=')) return { pid: Number(pid), window: !command.includes(' --headless'), ws: addressIn(folder) };
   }
   return null;
+}
+
+/** How a Chromium ends that could not begin: the loader says 127, a fatal check of its own traps or aborts. */
+const endedAtOnce = (code: number | null, signal: string | null) => code === 127 || signal === 'SIGTRAP' || signal === 'SIGABRT';
+
+// No keyring of the computer is asked: on a Mac that would open a window of the system.
+const KEYRING = process.platform === 'darwin' ? '--use-mock-keychain' : '--password-store=basic';
+
+// Why it could not begin stands only in what it prints, so it is started once more, without a window, to hear that.
+function whyNot(executable: string, folder: string): string | null {
+  let said = '';
+  try { execFileSync(executable, [`--user-data-dir=${folder}`, KEYRING, '--headless', '--dump-dom', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 10_000 }); } catch (e) {
+    said = String((e as { stderr?: unknown }).stderr); // any failure is fine: this only looks for a reason to name
+  }
+  const library = /error while loading shared libraries: ([^:\s]+)/.exec(said)?.[1];
+  if (library) return `Chromium lacks system libraries, ${library} among them: run "sudo npx playwright-core install-deps chromium" in the folder of Concierge`;
+  if (/No usable sandbox/.test(said)) return `Chromium has no sandbox it may use: let it make user namespaces, on Ubuntu with an AppArmor rule that allows "userns" for ${executable}, elsewhere with the system's setting for user namespaces (sysctl kernel.unprivileged_userns_clone=1, user.max_user_namespaces above 0)`;
+  if (/Running as root/.test(said)) return 'Chromium has no sandbox it may use as root: run concierge as an ordinary user';
+  return null;
+}
+
+// Outside a Mac, Chromium drops session cookies with the last tab unless the profile itself says to go on where it left off;
+// the switch --restore-last-session does not count for that.
+function goOnWhereItLeftOff(folder: string) {
+  const file = join(folder, 'Default', 'Preferences');
+  const kept = existsSync(file) ? readJson<{ session?: object }>(file) : {};
+  if (!kept) return;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  // It would bring the tabs back too, and only once a first tab is opened, after they were closed. The sign-ins are not in there.
+  for (const kind of ['Sessions', 'Sessions_Encrypted']) rmSync(join(folder, 'Default', kind), { recursive: true, force: true });
+  writeJson(file, { ...kept, session: { ...kept.session, restore_on_startup: 1 } });
+}
+
+/** Whether the browser at this address says that it is the one of this address. */
+const answers = (ws: string): Promise<boolean> => new Promise((done) => {
+  const asked = get(`http://${new URL(ws).host}/json/version`, { timeout: 10_000 }, (response) => {
+    let text = '';
+    response.on('data', (part) => { text += part; });
+    response.on('end', () => done(text.includes(new URL(ws).pathname)));
+  });
+  asked.on('timeout', () => asked.destroy());
+  asked.on('error', () => done(false));
+});
+
+/** What an ordinary desktop Chrome of this version on this system calls itself; a Chromium without a window says "Headless" otherwise. */
+function ordinaryAgent(): string {
+  // Concierge's Chromium is the one this `playwright-core` names, so its version stands here without starting anything.
+  const listed = join(dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')), 'browsers.json');
+  const { browsers } = JSON.parse(readFileSync(listed, 'utf8')) as { browsers: { name: string; browserVersion?: string }[] };
+  const major = browsers.find((one) => one.name === 'chromium')?.browserVersion?.split('.')[0];
+  // Chrome itself names no newer system than these, whatever it runs on.
+  const system = process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
 const originOf = (address: string): string | null => (URL.canParse(address) ? new URL(address).origin : null);
@@ -132,7 +186,19 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
       return null;
     },
 
-    async start(profile, window, note) {
+    async look(profile) {
+      const written = readJson<BrowserState>(stateOf(profile));
+      const state = written?.pid ? written : existsSync(stateOf(profile)) ? found(folderOf(profile)) : null;
+      if (!state?.ws) return 'none';
+      if (await answers(state.ws)) return 'runs';
+      return isOurs(state.pid, folderOf(profile)) ? { silent: state.pid } : 'none';
+    },
+
+    async fetched() {
+      return executable !== undefined || existsSync((await playwright()).executablePath());
+    },
+
+    async start(profile, window, note, language) {
       const folder = folderOf(profile);
       // One whose start was cut is still written down, with no address to attach to.
       await end(profile);
@@ -140,24 +206,36 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
       const portFile = join(folder, 'DevToolsActivePort');
       rmSync(portFile, { force: true });
       rmSync(tabsOf(profile), { recursive: true, force: true });
+      if (process.platform !== 'darwin') goOnWhereItLeftOff(folder);
+      const agent = window ? null : ordinaryAgent();
       const args = [
         `--user-data-dir=${folder}`,
         '--remote-debugging-port=0',
         '--no-first-run',
         '--no-default-browser-check',
         '--window-size=1440,900',
+        // It then does not call itself automated, as the browser of the person does not.
+        '--disable-blink-features=AutomationControlled',
+        ...(agent ? [`--user-agent=${agent}`] : []),
+        // `--lang` changes nothing a page sees, on a Mac or on Linux.
+        ...(language ? [`--accept-lang=${language}`] : []),
         // Without it Chromium drops session cookies when it ends.
         '--restore-last-session',
         // A Mac otherwise unloads the profile with its last window: the session cookies of a sign-in go, and nothing can attach.
         '--disable-features=DestroyProfileOnBrowserClose',
-        process.platform === 'darwin' ? '--use-mock-keychain' : '--password-store=basic',
+        KEYRING,
         ...(window ? ['about:blank'] : ['--headless', '--no-startup-window']),
+        // Outside a Mac, Chromium quits with its last window; this keeps the process, as a Mac does by itself.
+        ...(window && process.platform !== 'darwin' ? ['--keep-alive-for-test'] : []),
       ];
-      const child = spawn(exe, args, { detached: true, stdio: 'ignore' });
+      // On Linux dates and numbers follow this and not the argument.
+      const env = language && process.platform === 'linux' ? { env: { ...process.env, LANGUAGE: language } } : {};
+      const child = spawn(exe, args, { detached: true, stdio: 'ignore', ...env });
       const write = (ws: string | null) => writeJson(stateOf(profile), { pid: child.pid ?? 0, window, ws } satisfies BrowserState);
       if (child.pid) write(null);
       let ended = false;
-      child.on('exit', () => { ended = true; });
+      let atOnce = false;
+      child.on('exit', (code, signal) => { ended = true; atOnce = endedAtOnce(code, signal); });
       child.on('error', () => { ended = true; });
       child.unref();
       let address = '';
@@ -168,6 +246,8 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
       if (address) { write(address); return true; }
       if (!ended) child.kill('SIGKILL');
       rmSync(stateOf(profile), { force: true });
+      const why = atOnce ? whyNot(exe, folder) : null;
+      if (why) note(why);
       return false;
     },
 
@@ -294,6 +374,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       status: response.status(),
       type: (response.headers()['content-type'] ?? '').split(';')[0] ?? '',
       challenge: response.headers()['cf-mitigated'] ?? null,
+      retryAfter: response.headers()['retry-after'] ?? null,
       text: () => response.text(),
     };
   };
@@ -342,7 +423,8 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       return { text: parts.filter((part) => part.trim()).join('\n\n'), missing };
     },
     html: () => page.content(),
-    picture: () => page.screenshot({ fullPage: true }),
+    // How long it may take is the use case's to say.
+    picture: () => page.screenshot({ fullPage: true, timeout: 0 }),
     async asksPassword() {
       for (const frame of page.frames()) {
         // A frame that went away asks for nothing.
@@ -366,7 +448,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       const agent = await page.evaluate(() => navigator.userAgent);
       try {
         const response = await context.request.get(address, { headers: { 'user-agent': agent }, timeout: 60_000 });
-        return { came: true, status: response.status(), address: response.url(), challenge: response.headers()['cf-mitigated'] ?? null, body: await response.body() };
+        return { came: true, status: response.status(), address: response.url(), challenge: response.headers()['cf-mitigated'] ?? null, retryAfter: response.headers()['retry-after'] ?? null, body: await response.body() };
       } catch (e) {
         return { came: false, why: firstLine(e) }; // a file that does not come is named as missing
       }
@@ -418,6 +500,11 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       };
     },
     scriptPage: () => page,
+    gone: () => new Promise((gone) => {
+      if (page.isClosed()) return gone();
+      page.once('close', () => gone());
+      context.browser()?.once('disconnected', () => gone());
+    }),
     async close() {
       await Promise.all([...own].map((one) => one.close().catch(() => { /* gone already */ })));
     },

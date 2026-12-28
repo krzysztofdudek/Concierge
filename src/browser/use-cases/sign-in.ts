@@ -25,5 +25,6 @@ export async function signIn(command: Command, name: string, addresses: string[]
   command.say(safe`the window of "${name}" is open: sign in there, then close it`);
   await session.closed();
   await session.leave();
+  await command.profiles.noteSignIn(name);
   return done([safe`the window is closed`]);
 }

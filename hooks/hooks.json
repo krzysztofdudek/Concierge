@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"; if [ -f \"$f\" ]; then sh \"$f\" claude; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

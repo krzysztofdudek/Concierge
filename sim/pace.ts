@@ -36,6 +36,9 @@ export function makePace(): Pace {
   };
 }
 
+/** The time of this computer, for the small web server that stands in front of a real browser. */
+export const moment = () => Date.now();
+
 /** Everything that can go on has gone on: nothing simulated waits on the machine, so one turn of its loop is enough. */
 export const drained = () => new Promise<void>((done) => { setImmediate(done); });
 

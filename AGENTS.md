@@ -7,3 +7,4 @@
 - After the tests, try the change live on a real computer.
 - This repository is public: no name, address, path or system of a real person, computer or company in it.
 - On a computer that a person works on, no test, contract, demo or agent opens a window or takes the focus. What needs a visible window runs on a Linux machine with a virtual screen, or once, at a time the person agreed to.
+- A release changes the version in `package.json`, `src/shared/domain/version.ts` and the plugin manifests together.

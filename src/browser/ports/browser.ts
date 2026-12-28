@@ -18,7 +18,7 @@ export type Heard = {
   body(): string | null;
 };
 
-export type Answered = Heard & { status: number; type: string; challenge: string | null; text(): Promise<string> };
+export type Answered = Heard & { status: number; type: string; challenge: string | null; retryAfter: string | null; text(): Promise<string> };
 
 export type Listener = { asked?(request: Heard): void; answered?(answer: Answered): void };
 
@@ -45,7 +45,7 @@ export type Tab = {
   picture(): Promise<Uint8Array>;
   asksPassword(): Promise<boolean>;
   links(): Promise<Link[]>;
-  file(address: string): Promise<Came<{ status: number; address: string; challenge: string | null; body: Uint8Array }>>;
+  file(address: string): Promise<Came<{ status: number; address: string; challenge: string | null; retryAfter: string | null; body: Uint8Array }>>;
   /** False when nothing that shows the text could be clicked. */
   click(text: string): Promise<boolean>;
   /** Scrolls one screen down; false at the end. */
@@ -56,6 +56,8 @@ export type Tab = {
   holdBack(allowed: (method: string, address: string) => boolean): Promise<Hold>;
   /** The page as a script of the person gets it. */
   scriptPage(): unknown;
+  /** Resolves once the tab is no more: closed, its window closed, or the browser gone. */
+  gone(): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -76,8 +78,12 @@ export type Session = {
 
 export type Browser = {
   running(profile: string): Promise<Session | null | { silent: number }>;
+  /** Whether it runs and answers. Attaches to nothing and writes nothing. */
+  look(profile: string): Promise<'runs' | 'none' | { silent: number }>;
+  /** Whether Chromium is here already. */
+  fetched(): Promise<boolean>;
   /** Ends one that is written down but has no address, fetches Chromium when there is none, and starts one. */
-  start(profile: string, window: boolean, note: (line: string) => void): Promise<boolean>;
+  start(profile: string, window: boolean, note: (line: string) => void, language?: string): Promise<boolean>;
   /** False when none was written down. */
   end(profile: string): Promise<boolean>;
 };

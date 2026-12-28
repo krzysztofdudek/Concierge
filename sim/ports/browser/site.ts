@@ -9,7 +9,9 @@ export type Element =
   | { password: string }
   | { hidden: string; value: string }
   | { frame: string; shown: boolean }
-  | { greets: { member: string; stranger: string } };
+  | { greets: { member: string; stranger: string } }
+  /** Says what the page sees of the browser it is in. */
+  | { seen: true };
 
 export type Page = { title: string; elements: Element[]; loads?: Sends[]; worker?: Sends[]; onScroll?: Sends[] };
 
@@ -19,6 +21,8 @@ export type Route =
   /** An answer in JSON. `needs` are headers that only the site's own page sends; `changes` marks what is no reading. */
   | { api: unknown; needs?: Record<string, string>; echo?: boolean; changes?: boolean }
   | { status: number }
+  /** Answers `free` times, then says to wait, `times` times, and then answers again. `after` is what `Retry-After` holds: `inSeconds` makes it a date. */
+  | { busy: number; times: number; free?: number; after?: string | { inSeconds: number }; api: unknown }
   | { redirect: string };
 
 export type Site = {
@@ -36,7 +40,10 @@ export type Response = { status: number; headers: Record<string, string>; type: 
 const respond = (status: number, type: string, body: string, headers: Record<string, string> = {}, member = false): Response =>
   ({ status, type, body, headers: { 'content-type': type, ...headers }, member });
 
-export function answer(site: Site, { method, path, headers, body }: Request): Response {
+/** What an answer depends on besides the request: the time, and what was asked before. */
+export type Moment = { now: number; visits: Map<string, number> };
+
+export function answer(site: Site, { method, path, headers, body }: Request, moment: Moment): Response {
   const [name = '/'] = path.split('?');
   const member = (headers.cookie ?? '').includes(`${site.cookie.name}=${site.cookie.value}`);
   if (name === site.signInPath && method === 'POST') {
@@ -48,6 +55,14 @@ export function answer(site: Site, { method, path, headers, body }: Request): Re
   const route = site.routes[name];
   if (!route) return respond(404, 'text/plain', 'there is no such page');
   if ('status' in route) return respond(route.status, 'text/plain', `answered ${route.status}`);
+  if ('busy' in route) {
+    const visit = (moment.visits.get(name) ?? 0) + 1;
+    moment.visits.set(name, visit);
+    const free = route.free ?? 0;
+    if (visit <= free || visit > free + route.times) return respond(200, 'application/json', JSON.stringify(route.api));
+    const after = typeof route.after === 'object' ? new Date(moment.now + route.after.inSeconds * 1000).toUTCString() : route.after;
+    return respond(route.busy, 'text/plain', `answered ${route.busy}`, after === undefined ? {} : { 'retry-after': after });
+  }
   if ('redirect' in route) return respond(302, 'text/plain', '', { location: route.redirect });
   if ('signedInOnly' in route && route.signedInOnly && !member) return respond(302, 'text/plain', '', { location: `${site.signInPath}?ticket=${site.ticket}` });
   if ('page' in route) return { ...respond(200, 'text/html', render(route.page, member), {}, member), page: route.page };
@@ -70,6 +85,7 @@ export function render(page: Page, member: boolean, path = ''): string {
     if ('password' in element) return `<form method="post" action="${element.password}"><input name="email" id="email"><input type="password" name="password" id="password"><input type="submit" value="Sign in"></form>`;
     if ('hidden' in element) return `<input type="hidden" name="${element.hidden}" value="${element.value}">`;
     if ('frame' in element) return `<iframe src="${element.frame}"${element.shown ? '' : ' style="display:none"'}></iframe>`;
+    if ('seen' in element) return `<p id="seen"></p><script>document.getElementById('seen').textContent = 'automated: ' + navigator.webdriver + '; language: ' + navigator.language + '; agent: ' + navigator.userAgent</script>`;
     return `<p>${member ? element.greets.member : element.greets.stranger}</p>`;
   };
   const scripts = [

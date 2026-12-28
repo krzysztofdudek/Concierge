@@ -1,0 +1,11 @@
+{
+  "concierge": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "f=./hooks/session-start.sh; if [ -f \"$f\" ]; then sh \"$f\" antigravity; fi",
+        "timeout": 5
+      }
+    ]
+  }
+}

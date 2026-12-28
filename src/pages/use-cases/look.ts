@@ -4,22 +4,35 @@ import { refusalOf, refused } from '../../browser/domain/answer.ts';
 import type { Tab } from '../../browser/ports/browser.ts';
 import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
 import { fileName } from '../../shared/domain/names.ts';
-import { done, failed, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { done, failed, firstLine, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { asItIs, safe, safeHtml, safeJson, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
 import { isSignInUrl } from '../../shared/domain/signin.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
+import { makePace, type Pace } from '../../browser/use-cases/pace.ts';
 import { click, heldRefusal, holdOf, scrollThrough } from './page.ts';
 
 export type Look = { html?: boolean; picture?: boolean; files?: boolean; click?: string[]; reads?: string[]; out?: string; wait?: number };
 
+/** A whole long page takes well over a minute where no graphics card draws it. */
+const PICTURE_MS = 180_000;
+
+async function takePicture({ clock }: Command, tab: Tab): Promise<Uint8Array | Refusal> {
+  let taken: Uint8Array | Refusal | null = null;
+  // Whatever keeps a picture from coming is named under missing; the text is kept.
+  void tab.picture().then((picture) => { taken = picture; }, (e: unknown) => { taken = refuse('failed', safe`the picture did not come: ${firstLine(e)}`); });
+  await clock.wait(() => taken !== null, clock.now() + PICTURE_MS);
+  return taken ?? refuse('failed', safe`the picture did not come in ${PICTURE_MS / 60_000} minutes`);
+}
+
 const FILE = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|tsv|zip|tar|tgz|gz|7z|json|xml|ya?ml|txt|md|ics|eml|msg|pem|p7s|asc|png|jpe?g|gif|webp|svg|mp[34])$/i;
 
-async function saveFiles(tab: Tab, folder: ResultFolder, got: string[], missing: Safe[]): Promise<Refusal | null> {
+async function saveFiles(tab: Tab, pace: Pace, folder: ResultFolder, got: string[], missing: Safe[]): Promise<Refusal | null> {
   const links = new Map((await tab.links()).filter((link) => link.download || FILE.test(new URL(link.address).pathname)).map((link) => [link.address, link]));
   const taken = new Set(['page.txt', 'page.html', 'page.png', 'files.json', 'result.json']);
   const list = [];
   for (const { text, address } of links.values()) {
-    const response = await tab.file(address);
+    const response = await pace.ask(address, undefined, () => tab.file(address), (got) => (got.came ? got : null));
+    if ('no' in response) return response.no;
     if (!response.came) { missing.push(safe`${address}: ${response.why}`); continue; }
     if (isSignInUrl(response.address) && !isSignInUrl(address)) return refuse('signed-out', safe`signed out: ${address} leads to the sign-in page ${response.address}`);
     const refusal = refusalOf(response.status, response.challenge, response.address);
@@ -63,19 +76,24 @@ export async function look(command: Command & { results: Results }, name: string
       const keep = async (file: string, data: Safe<string> | Safe<Uint8Array>) => got.push(await folder.write(file, data));
       await keep('page.txt', page);
       if (options.html) await keep('page.html', safeHtml(await tab.html()));
-      if (options.picture) await keep('page.png', asItIs(await tab.picture()));
+      let lost: Refusal | null = null;
+      if (options.picture) {
+        const picture = await takePicture(command, tab);
+        if (isRefusal(picture)) lost = picture;
+        else await keep('page.png', asItIs(picture));
+      }
       if (options.files) {
-        const refusal = await saveFiles(tab, folder, got, missing);
+        const refusal = await saveFiles(tab, makePace(command.clock, command.say), folder, got, missing);
         if (refusal) return refusal;
       }
-      return seen.refusal() ?? (hold && heldRefusal(hold)) ?? asItIs(`${header}${text}`);
+      return seen.refusal() ?? (hold && heldRefusal(hold)) ?? lost ?? asItIs(`${header}${text}`);
     } finally {
       missing.push(...seen.missing);
       seen.stop();
       await hold?.stop();
     }
   }).catch(async (e: unknown) => {
-    const why = safeText(String((e as Error).message ?? e));
+    const why = safeText(firstLine(e));
     missing.unshift(why);
     await leave();
     command.say(safe`written: ${folder.path}`);

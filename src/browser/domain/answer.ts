@@ -30,7 +30,7 @@ export function judgeOwn(site: string | null, address: string, status: number): 
 
 /** Said with a refusal: whether the browser had a window. */
 export function windowNote(refusal: Refusal, window: boolean, name: string): Refusal {
-  if (refusal.refused !== 'refused') return refusal;
+  if (refusal.refused !== 'refused' || refusal.noNote) return refusal;
   return refuse('refused', window
     ? safe`${refusal.why} It refused the browser with a window too.`
     : safe`${refusal.why} It refused a browser without a window; the profile can keep a visible one ("profiles": {"${name}": {"window": true}} in config.json).`);

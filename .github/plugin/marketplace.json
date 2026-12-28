@@ -1,0 +1,18 @@
+{
+  "name": "concierge-marketplace",
+  "owner": {
+    "name": "Krzysztof Dudek"
+  },
+  "plugins": [
+    {
+      "name": "concierge",
+      "source": "./",
+      "description": "A skill for coding agents: use the concierge command and its signed-in browser for a page that has no API or sits behind a sign-in.",
+      "version": "0.1.0",
+      "skills": [
+        "./skills/concierge"
+      ],
+      "hooks": "./com.github.copilot/hooks/hooks.json"
+    }
+  ]
+}

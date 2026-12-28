@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { makePace } from '../../../sim/pace.ts';
@@ -26,6 +26,48 @@ function contract(side: string, make: (t: TestContext, config?: unknown) => Prof
     assert.equal(await profiles.keepsWindow('home'), true);
     assert.equal(await profiles.keepsWindow('work'), false);
   });
+  test(`${side} profiles: the language is the one of the configuration, and none without it`, async (t) => {
+    assert.equal(await make(t).language(), null);
+    assert.equal(await make(t, { language: 'pl' }).language(), 'pl');
+  });
+  test(`${side} profiles: a scripts folder of its own is said as the settings write it`, async (t) => {
+    const profiles = make(t, { profiles: { apart: { scripts: '~/apart' } } });
+    assert.equal(await profiles.ownScripts('apart'), '~/apart');
+    assert.equal(await profiles.ownScripts('home'), null);
+  });
+  test(`${side} profiles: a new one has no sign-in until one ended there`, async (t) => {
+    const profiles = make(t);
+    await profiles.add('a');
+    assert.equal(await profiles.signedIn('a'), false);
+    await profiles.noteSignIn('a');
+    await profiles.add('a');
+    assert.equal(await profiles.signedIn('a'), true);
+    await profiles.noteSignIn('gone');
+    assert.equal(await profiles.has('gone'), false);
+    assert.equal(await profiles.trouble(), null);
+  });
+  test(`${side} profiles: one set aside is no profile until it is erased, and a new one of its name is another`, async (t) => {
+    const profiles = make(t);
+    for (const name of ['a', 'b']) await profiles.add(name);
+    assert.equal(await profiles.setAside('a'), null);
+    assert.deepEqual([await profiles.list(), await profiles.has('a'), await profiles.leftovers()], [['b'], false, ['a']]);
+    await profiles.add('a');
+    await profiles.setAside('a');
+    await profiles.add('a');
+    await profiles.erase('a');
+    assert.deepEqual([await profiles.list(), await profiles.leftovers()], [['a', 'b'], []]);
+  });
+  test(`${side} profiles: the settings of one leave the configuration, and those of others stay`, async (t) => {
+    const profiles = make(t, saved);
+    await profiles.dropSettings('home');
+    await profiles.dropSettings('work');
+    assert.equal(await profiles.keepsWindow('home'), false);
+  });
+  test(`${side} profiles: the settings of two that are dropped at once are both gone`, async (t) => {
+    const profiles = make(t, { profiles: { a: { window: true }, b: { window: true } } });
+    await Promise.all([profiles.dropSettings('a'), profiles.dropSettings('b')]);
+    assert.deepEqual([await profiles.keepsWindow('a'), await profiles.keepsWindow('b')], [false, false]);
+  });
 }
 
 contract('simulated', (_t, config) => {
@@ -41,7 +83,9 @@ function real(home: string, config?: unknown) {
   }
   return diskProfiles(home);
 }
-contract('real', (t, config) => real(scratch(t), config));
+// The mark for Time Machine has tests of its own, below. What says nothing of it starts no program for it.
+const unmarked = (home: string) => diskProfiles(home, { timeMachine: null });
+contract('real', (t, config) => { const home = scratch(t); real(home, config); return unmarked(home); });
 
 test('real profiles: the folder is closed to others and marked for backup programs to leave out', async (t) => {
   const home = scratch(t);
@@ -69,6 +113,85 @@ test('real profiles: a mark for Time Machine that cannot be set is told and fail
   const profiles = diskProfiles(home, { timeMachine: join(home, 'no-such-program') });
   assert.match(await profiles.add('p') ?? '', /Time Machine was not told to leave out .*local/);
   assert.equal(await profiles.has('p'), true);
+});
+
+test('real profiles: a link is taken away and what it points to is left', async (t) => {
+  const home = scratch(t);
+  const profiles = unmarked(home);
+  await profiles.add('p');
+  const elsewhere = scratch(t);
+  writeFileSync(join(elsewhere, 'Cookies'), 'kept');
+  const root = join(home, 'data', 'local', 'profiles');
+  symlinkSync(elsewhere, join(root, 'linked'));
+  symlinkSync(elsewhere, join(root, 'p', 'inside'));
+  assert.equal(await profiles.setAside('linked'), elsewhere);
+  await profiles.erase('linked');
+  await profiles.setAside('p');
+  await profiles.erase('p');
+  assert.deepEqual([readdirSync(root), readFileSync(join(elsewhere, 'Cookies'), 'utf8')], [[], 'kept']);
+});
+
+test('real profiles: what cannot be erased is named and stays set aside', async (t) => {
+  const home = scratch(t);
+  const profiles = unmarked(home);
+  await profiles.add('p');
+  mkdirSync(join(home, 'data', 'local', 'profiles', 'p', 'shut'));
+  writeFileSync(join(home, 'data', 'local', 'profiles', 'p', 'shut', 'kept'), '');
+  chmodSync(join(home, 'data', 'local', 'profiles', 'p', 'shut'), 0o500);
+  await profiles.setAside('p');
+  const shut = join(home, 'data', 'local', 'profiles', '.forgotten-p.1', 'shut');
+  t.after(() => existsSync(shut) && chmodSync(shut, 0o700));
+  // An administrator may delete there all the same.
+  if (process.getuid?.() === 0) return;
+  assert.match(await profiles.erase('p') ?? '', /\.forgotten-p\.1 cannot be erased/);
+  assert.deepEqual(await profiles.leftovers(), ['p']);
+  chmodSync(shut, 0o700);
+  assert.equal(await profiles.erase('p'), null);
+});
+
+test('real profiles: the line of a profile goes, and the file keeps its form, its rights and the link to it', async (t) => {
+  const home = scratch(t);
+  const kept = join(scratch(t), 'mine.json');
+  writeFileSync(kept, '{ "scripts": "s",\n  "profiles": { "a": {}, "b": {} } }\n', { mode: 0o640 });
+  mkdirSync(join(home, 'config'));
+  symlinkSync(kept, join(home, 'config', 'config.json'));
+  await diskProfiles(home).dropSettings('a');
+  assert.equal(readFileSync(join(home, 'config', 'config.json'), 'utf8'), '{ "scripts": "s",\n  "profiles": { "b": {} } }\n');
+  assert.deepEqual([lstatSync(join(home, 'config', 'config.json')).isSymbolicLink(), statSync(kept).mode & 0o777], [true, 0o640]);
+});
+
+test('real profiles: while another holds the settings, none of their lines is dropped', async (t) => {
+  const home = scratch(t);
+  const file = join(home, 'config', 'config.json');
+  const profiles = diskProfiles(home, { lockWaitMs: 0 });
+  real(home, { profiles: { a: {} } });
+  mkdirSync(join(home, 'data', 'local'), { recursive: true });
+  const { DatabaseSync } = await import('node:sqlite');
+  const other = new DatabaseSync(join(home, 'data', 'local', 'settings.lock'));
+  t.after(() => other.close());
+  other.exec('BEGIN EXCLUSIVE');
+  await assert.rejects(profiles.dropSettings('a'), /locked/);
+  assert.match(readFileSync(file, 'utf8'), /"a"/);
+  other.exec('ROLLBACK');
+  await profiles.dropSettings('a');
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /"a"/);
+});
+
+test('real profiles: broken settings and a folder that cannot be written are named, and nothing is changed', async (t) => {
+  const home = scratch(t);
+  const profiles = unmarked(home);
+  assert.equal(await profiles.trouble(), null);
+  assert.deepEqual(readdirSync(home), []);
+  await profiles.add('p');
+  const folder = join(home, 'data', 'local', 'profiles', 'p');
+  chmodSync(folder, 0o500);
+  // An administrator may write there all the same.
+  if (process.getuid?.() !== 0) assert.match(await profiles.trouble() ?? '', /profiles\/p cannot be written/);
+  assert.equal(statSync(folder).mode & 0o777, 0o500);
+  chmodSync(folder, 0o700);
+  mkdirSync(join(home, 'config'));
+  writeFileSync(join(home, 'config', 'config.json'), '{ "scripts": ');
+  assert.match(await profiles.trouble() ?? '', /config\.json is not valid JSON: mend it/);
 });
 
 test('real profiles: a configuration that is not JSON is named with its path', async (t) => {

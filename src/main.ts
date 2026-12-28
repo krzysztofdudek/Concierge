@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Ports } from './app.ts';
+import { diskAreas } from './browser/adapters/areas/disk.ts';
 import { chromiumBrowser } from './browser/adapters/browser/chromium.ts';
 import { diskProfiles } from './browser/adapters/profiles/disk.ts';
 import { diskQueue } from './browser/adapters/queue/disk.ts';
@@ -21,6 +22,8 @@ function ports(): Ports {
     queue: diskQueue(home, clock),
     browser: chromiumBrowser({ home, browsers, clock }),
     library: diskLibrary(home),
+    areas: diskAreas(homedir()),
+    folder: process.cwd(),
   };
 }
 

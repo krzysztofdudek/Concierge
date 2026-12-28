@@ -6,10 +6,12 @@ import type { Pace } from '../pace.ts';
 import type { Site } from './browser/site.ts';
 
 export type SimTab = { owner: number; address: string; signIn: boolean; of?: number };
-export type SimBrowser = { pid: number; profile: string; window: boolean; alive: boolean; tabs: SimTab[] };
-export type SimProfile = { cookies: Map<string, string>; state: BrowserState | null };
+export type SimBrowser = { pid: number; profile: string; window: boolean; alive: boolean; tabs: SimTab[]; silent?: boolean; language?: string };
+export type SimProfile = { cookies: Map<string, string>; state: BrowserState | null; unsigned?: boolean; link?: string };
 export type Script = { about: string | null; run(tools: Record<string, unknown>): unknown };
 export type Reached = { method: string; address: string; command: number };
+/** A question of a command itself, from `call` or for a file, with what the site said about the next one. */
+export type Question = { command: number; site: string; at: number; answered?: number; notBefore?: number };
 export type Place = Ticket & { id: number };
 
 export type Computer = ReturnType<typeof makeComputer>;
@@ -23,16 +25,41 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     ...made,
     pid: 1000,
     config: null as unknown,
+    /** The home of the person, the folder commands run in, the cards of the areas by their path, and the `origin` of each repository by its folder. */
+    home: '/made-up/home',
+    folder: '/made-up/home',
+    cards: new Map<string, string>(),
+    origins: new Map<string, string>(),
     profiles: new Map<string, SimProfile>(),
     browsers: [] as SimBrowser[],
     queues: new Map<string, Place[]>(),
     held: new Map<string, number>(),
     results: new Map<string, Map<string, string | Uint8Array>>(),
     scripts: new Map<string, Script>(),
+    /** The folders that are a profile's alone, by their path. */
+    scriptFolders: new Map<string, Map<string, Script>>(),
     reached: [] as Reached[],
+    questions: [] as Question[],
+    /** How often each page that says to wait was asked. */
+    visits: new Map<string, number>(),
+    /** The commands that only wait for time to pass, and until when. */
+    sleepers: new Map<number, number>(),
+    fellAsleep: new Set<() => void>(),
+    sleep(pid: number, until: number) {
+      computer.sleepers.set(pid, until);
+      for (const one of computer.fellAsleep) one();
+    },
     /** Commands that drove a browser without holding its turn: none may. */
     wrongs: [] as string[],
     fetched: false,
+    /** Set aside to be erased, by the name it had. */
+    aside: [] as { name: string; profile: SimProfile }[],
+    /** What keeps the settings from being read or a folder from being written. */
+    trouble: null as string | null,
+    /** Why what was set aside cannot be erased. */
+    stuck: null as string | null,
+    /** What a command changed on the computer, and of which profile. */
+    writes: [] as { pid: number; what: string; profile: string }[],
     /** Operations that fail once, as a defect would make them. */
     faults: new Set<string>(),
     /** As on a Mac: a browser with a window stays when its last tab is closed. */

@@ -1,5 +1,6 @@
 // The made-up website as a small web server on this computer, for a real browser.
 import { createServer, type Server } from 'node:http';
+import { moment } from '../pace.ts';
 import { answer, workerOf, render } from '../ports/browser/site.ts';
 import type { village } from '../worlds/village.ts';
 
@@ -11,6 +12,7 @@ const listen = (server: Server) => new Promise<string>((done) => server.listen(0
 
 export async function serve({ site }: Pick<typeof village, 'site'>, { slow = async () => {} }: { slow?: () => Promise<void> } = {}) {
   const hits: Hit[] = [];
+  const visits = new Map<string, number>();
   const elsewhereHits: Hit[] = [];
   const read = (seen: Hit[], reply: (hit: Hit) => { status: number; headers: Record<string, string>; body: string }) =>
     createServer((request, response) => {
@@ -31,7 +33,7 @@ export async function serve({ site }: Pick<typeof village, 'site'>, { slow = asy
       const of = site.routes[url.searchParams.get('of') ?? ''];
       return { status: 200, headers: { 'content-type': 'text/javascript' }, body: of && 'page' in of ? workerOf(of.page) : '' };
     }
-    const out = answer(site, hit);
+    const out = answer(site, hit, { now: moment(), visits });
     return { ...out, body: out.page ? render(out.page, out.member, url.pathname) : out.body };
   });
   const other = read(elsewhereHits, () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }));

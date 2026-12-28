@@ -23,18 +23,19 @@ test('a script calls like the page, and the first refusal ends the run', async (
   learn(world, 'tools', async ({ page, call, save }) => {
     await page.goto(at('/tools'));
     save('tools.json', (await call('/api/tools?page=1', { like: '/api/tools' })).json().tools);
-    try { await call('/api/busy'); } catch {
+    try { await call('/api/locked'); } catch {
       // A script that goes on after a refusal gets nowhere.
     }
     await call('/api/hours');
   });
   const ran = await world.run('run', 'home', 'tools', '--out', 'tools');
   assert.equal(ran.code, 4, ran.err);
-  assert.match(ran.err, /refused \(429\).*without a window/);
-  assert.equal(asked(world, '/api/busy').length, 1);
+  assert.match(ran.err, /refused \(403\).*without a window/);
+  assert.equal(asked(world, '/api/locked').length, 1);
   assert.equal(asked(world, '/api/hours').length, 1, 'only the page itself asked for the hours');
   assert.match(world.files('tools')['tools.json']!, /ladder/);
-  assert.equal(json(world, 'tools').missing.length, 1);
+  assert.match(json(world, 'tools').missing[0], /refused \(403\)/);
+  assert.match(json(world, 'tools').missing[1], /locked answered 403/);
   assert.equal(world.tabs(), 0);
 });
 
@@ -136,3 +137,51 @@ for (const [name, ...command] of [['closing', 'close', 'home'], ['a window to si
     assert.equal(browser?.alive, false);
   });
 }
+
+for (const [how, move] of [['the browser is killed', { killBrowser: 'home' }], ['the person closes the window', { closeWindow: 'home' }]] as const) {
+  test(`a script that waits on a promise of its own ends as failed when ${how}`, async () => {
+    const world = await open();
+    world.computer.config = { profiles: { home: { window: true } } };
+    learn(world, 'waits', async ({ log }) => {
+      log('inside');
+      await new Promise(() => {});
+    });
+    const running = await world.start('run', 'home', 'waits', '--out', 'waits');
+    await running.says(/inside/);
+    await world.move(move);
+    assert.equal(running.code, 1, running.err);
+    assert.match(running.err, /^concierge: the tab of the script is gone.*$/m);
+    assert.match(json(world, 'waits').missing[0], /tab of the script is gone/);
+  });
+}
+
+test('of an error that a script threw only the first line is shown', async () => {
+  const world = await open();
+  learn(world, 'throws', async () => { throw new Error('locator.click: Timeout\nCall log:\n  - waiting'); });
+  const ran = await world.run('run', 'home', 'throws', '--out', 'throws');
+  assert.equal(ran.code, 1);
+  assert.doesNotMatch(ran.err + JSON.stringify(json(world, 'throws').missing), /Call log/);
+  assert.match(ran.err, /locator\.click: Timeout/);
+});
+
+test('a profile with a scripts folder of its own lists and runs that folder only, and forget says where it stays', async () => {
+  const world = await openWorld({ description: village, profiles: ['home', 'apart'] });
+  world.computer.config = { profiles: { apart: { scripts: '/made-up/apart' } } };
+  world.learn('general', () => {});
+  world.learn('mine', () => {}, { folder: '/made-up/apart' });
+  assert.match((await world.run('scripts', 'apart')).out, /^scripts in \/made-up\/apart\nmine\n/);
+  assert.doesNotMatch((await world.run('scripts', 'home')).out, /mine/);
+  assert.equal((await world.run('run', 'apart', 'mine')).code, 0);
+  assert.equal((await world.run('run', 'apart', 'general')).code, 2);
+  assert.equal((await world.run('run', 'home', 'mine')).code, 2);
+  const here = await world.run('scripts');
+  assert.match(here.err, /profile: home/);
+  assert.match(here.out, /general/);
+  world.computer.folder = world.computer.home;
+  const nowhere = await world.run('scripts');
+  assert.equal(nowhere.code, 0, nowhere.err);
+  assert.match(nowhere.out, /^scripts in \/made-up\/scripts\ngeneral\n/);
+  assert.equal((await world.run('scripts', 'nobody')).code, 2);
+  assert.match((await world.run('forget', 'apart')).out, /Its scripts stay in \/made-up\/apart/);
+  assert.match((await world.run('forget', 'apart', '--yes')).out, /Its scripts stay in \/made-up\/apart/);
+});

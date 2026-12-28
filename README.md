@@ -46,13 +46,15 @@ It saves all 100 quotes, and the next time nobody has to look at the page again.
 | `check` | says which addresses open signed in |
 | `turns` | says who has the browser and who waits |
 | `close` | ends the browser |
+| `forget` | deletes a profile with all its sign-ins |
+| `status` | says whether Concierge works |
 
 `concierge help` has the rest. Your scripts lie in a folder of yours. I keep mine in a private repository.
 
 ## What it will not do
 
 - **It reads.** A click that would send something to the site is held back, unless the agent says that the request only reads. This stops a mistake. It does not stop an agent that wants to get round it.
-- **It stops when a page says no.** After a refusal, a "too many requests" or a captcha the command ends. It does not try again, and it does not hide that it is an automated browser. Some sites will refuse it for that.
+- **It stops when a page says no.** After a refusal or a captcha the command ends. It does not try again. When a site says "too many requests" or "not now", a script asks again three times at most, and waits up to five minutes when the site asks for it. Between two requests that a script sends to one site it pauses, and so does `look` between two files, so that your account does not get blocked.
 - **Your sign-ins stay on your computer.** Passwords, cookies and tokens are left out of what the commands print. A picture or the text of a page shows what you would see there, so treat the results as you treat the page.
 - **It brings no scripts for mail, chat or any company's system.** You or your agent write those for the pages you use.
 
@@ -69,11 +71,60 @@ npm link
 
 The first command that needs the browser downloads a Chromium of its own. Everything Concierge keeps lies in `~/.oma/concierge`.
 
-I have tried it on a Mac. I have not tried it on Linux yet, and it does not support Windows.
+On Linux, Chromium also needs system libraries that a plain Debian does not have. Run this once in the folder of Concierge:
+
+```
+sudo npx playwright-core install-deps chromium
+```
+
+Chromium's sandbox needs user namespaces. Where your system keeps them from it, as some Ubuntu versions do, the first command says what allows them.
+
+Concierge also needs `ps`, which very small images leave out (the package is `procps`).
+
+I have tried it on a Mac. On Linux I have run it only in Debian 12 and Ubuntu 24.04 containers. It does not support Windows.
+
+### The plugin for your agent
+
+The plugin teaches your agent to use the command you installed above.
+
+**Claude Code**
+
+```
+claude plugin marketplace add krzysztofdudek/Concierge
+claude plugin install concierge@concierge-marketplace
+```
+
+**GitHub Copilot CLI**
+
+```
+copilot plugin marketplace add krzysztofdudek/Concierge
+copilot plugin install concierge@concierge-marketplace
+```
+
+**OpenAI Codex**
+
+```
+codex plugin marketplace add krzysztofdudek/Concierge
+codex plugin add concierge@concierge-marketplace
+```
+
+**Cursor**
+
+```
+git clone https://github.com/krzysztofdudek/Concierge ~/.cursor/plugins/local/concierge
+```
+
+Then run **Developer: Reload Window**.
+
+**Google Antigravity**
+
+```
+agy plugin install https://github.com/krzysztofdudek/Concierge
+```
 
 ## How it is built
 
-The [design](docs/design.md) says what each command does and what is not built yet. The [architecture](docs/architecture.md) says how the code is laid out. The tests run the whole program in memory, against a website that I made up.
+The [design](docs/design.md) says what each command does and what is not built yet. The [architecture](docs/architecture.md) says how the code is laid out. Most tests run the whole program in memory, against a website that I made up.
 
 ## License
 

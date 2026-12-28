@@ -4,6 +4,7 @@ import type { Ports } from '../src/app.ts';
 import { isProfileName, type BrowserState, type Ticket } from '../src/browser/domain/profile.ts';
 import { openDoor } from '../src/doors/cli.ts';
 import { drained, makePace } from './pace.ts';
+import { simulatedAreas } from './ports/browser/areas.ts';
 import { simulatedBrowser } from './ports/browser/browser.ts';
 import { simulatedProfiles } from './ports/browser/profiles.ts';
 import { simulatedQueue } from './ports/browser/queue.ts';
@@ -13,7 +14,9 @@ import { simulatedLibrary } from './ports/scripts/library.ts';
 import { simulatedClock } from './ports/shared/clock.ts';
 import { simulatedResults } from './ports/shared/results.ts';
 
-export type WorldDescription = { name: string; site: Site; origin: string; elsewhere: string; secrets: readonly string[] };
+export type WorldDescription = { name: string; site: Site; origin: string; elsewhere: string; secrets: readonly string[];
+  /** The folder the commands run in, under the home of the person, and the cards of the areas there. */
+  folder: string; areas: readonly { name: string; recognise: { folders?: string[]; repositories?: string[] } }[] };
 
 export type Move =
   | { command: string[] }
@@ -50,6 +53,8 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
   const pace = makePace();
   const computer = makeComputer({ pace, site: description.site, origin: description.origin, elsewhere: description.elsewhere, now: Date.parse(firstDay) });
   computer.keepsWindowless = keepsWindowless;
+  computer.folder = `${computer.home}/${description.folder}`;
+  for (const area of description.areas) computer.cards.set(`${computer.home}/.oma/areas/${area.name}.json`, JSON.stringify({ area: 1, ...area }));
   const commands: (Command & { stop(): Promise<number>; hear: Set<() => void> })[] = [];
   const journal: Move[] = [];
   /** What each learned script said that it reads. */
@@ -70,6 +75,8 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     queue: simulatedQueue(computer, pid),
     browser: simulatedBrowser(computer, pid),
     library: simulatedLibrary(computer, pid),
+    areas: simulatedAreas(computer, pid),
+    folder: computer.folder,
   });
 
   function run(argv: readonly string[]): Command {
@@ -85,6 +92,7 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     command.done = new Promise((resolve) => { over = resolve; });
     const end = (code: number) => {
       if (computer.dead.has(pid) || command.code !== null) return;
+      if (argv[0] === 'forget' && argv.includes('--yes') && code === 0) stays(pid, argv[1] ?? '');
       command.code = code;
       computer.dead.add(pid);
       computer.touch();
@@ -101,9 +109,23 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     return command;
   }
 
+  /** What a `forget` that says it is done left behind. A profile of the same name made since is a new one. */
+  function stays(pid: number, name: string) {
+    const gone = computer.writes.findLastIndex((one) => one.profile === name && (one.what === 'set aside' || one.what === 'erase'));
+    if (computer.writes.slice(gone + 1).some((one) => one.profile === name && one.what === 'add')) return;
+    const left = [
+      computer.profiles.has(name) && 'the profile',
+      computer.aside.some((one) => one.name === name) && 'its folder, set aside',
+      Object.hasOwn((computer.config as { profiles?: object } | null)?.profiles ?? {}, name) && 'its line in the configuration',
+      computer.browsers.some((one) => one.alive && one.profile === name) && 'its browser',
+      (computer.queues.get(name) ?? []).some((one) => one.pid === pid) && 'its place in the queue',
+    ].filter(Boolean);
+    if (left.length) computer.wrongs.push(`"forget ${name}" ended as done and left ${left.join(', ')}`);
+  }
+
   const running = (name: string) => computer.browsers.filter((one) => one.alive && one.profile === name);
   const said = (command: Command, address: string) => command.argv.some((word, i) => command.argv[i - 1] === '--reads' && address.includes(word))
-    || (command.argv[0] === 'run' && (scriptReads.get(command.argv[2] ?? '') ?? []).some((word) => address.includes(word)));
+    || (command.argv[0] === 'run' && (scriptReads.get(command.argv[2] ?? '') ?? scriptReads.get(command.argv[1] ?? '') ?? []).some((word) => address.includes(word)));
 
   /** What must hold after every move in every world. Each sentence says what broke. */
   function broken(): string[] {
@@ -125,6 +147,19 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
       const signsIn = new URL(address).pathname === description.site.signInPath;
       if (method !== 'GET' && method !== 'HEAD' && !signsIn && from && !said(from, address)) found.push(`${method} ${address} reached the site, and ${from.argv.join(' ')} never said that it reads`);
     }
+    for (const { pid, what, profile } of computer.writes) {
+      const [verb, target] = commands.find((one) => one.pid === pid)?.argv ?? [];
+      if (verb === 'status') found.push(`"status" changed something: ${what} of ${profile}`);
+      // Only its own profile, or what a forget that died left of another.
+      if (verb === 'forget' && what !== 'mend' && what !== 'erase' && profile !== target && computer.profiles.has(profile)) found.push(`"forget ${target}" did "${what}" to the profile ${profile}`);
+    }
+    computer.questions.forEach((one, i) => {
+      const last = computer.questions.slice(0, i).findLast((other) => other.command === one.command && other.site === one.site);
+      if (!last) return;
+      if (last.answered === undefined) found.push(`two questions to ${one.site} were on the way at once`);
+      else if (one.at - last.answered < 300) found.push(`a question to ${one.site} went ${one.at - last.answered} ms after an answer`);
+      if (last.notBefore !== undefined && one.at < last.notBefore) found.push(`${one.site} was asked ${last.notBefore - one.at} ms before the time it asked for`);
+    });
     const printed = commands.map((one) => one.out + one.err).join('');
     const kept = [...computer.results.values()].flatMap((files) => [...files.values()]).map((data) => (typeof data === 'string' ? data : new TextDecoder().decode(data))).join('');
     for (const secret of secrets) if (printed.includes(secret) || kept.includes(secret)) found.push(`the secret ${secret} was printed or saved`);
@@ -177,16 +212,31 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     /** A command from its start to its end. */
     async run(...argv: string[]): Promise<Command> {
       const started = await world.start(...argv);
-      await started.done;
+      while (started.code === null) {
+        const until = computer.sleepers.get(started.pid);
+        if (until !== undefined) { await move({ later: until - computer.now }); continue; }
+        const asleep = Promise.withResolvers<void>();
+        computer.fellAsleep.add(asleep.resolve);
+        await Promise.race([started.done, asleep.promise]);
+        computer.fellAsleep.delete(asleep.resolve);
+      }
       check();
       return started;
+    },
+    /** Moves the clock to where the next command that only waits for time wakes; false when none does. */
+    async wake(): Promise<boolean> {
+      const times = [...computer.sleepers].filter(([pid]) => !computer.dead.has(pid)).map(([, until]) => until);
+      if (times.length) await move({ later: Math.max(0, Math.min(...times) - computer.now) });
+      return times.length > 0;
     },
     hold: (operation: string) => move({ hold: operation }),
     release: (operation: string) => move({ release: operation }),
     reached: (operation: string) => pace.reached(operation),
     /** A script that the person has learned, with what it says that it reads. */
-    learn(name: string, script: Script['run'], { about = null as string | null, reads = [] as string[] } = {}) {
-      computer.scripts.set(name, { about, run: script });
+    learn(name: string, script: Script['run'], { about = null as string | null, reads = [] as string[], folder = null as string | null } = {}) {
+      let into = computer.scripts;
+      if (folder !== null) computer.scriptFolders.set(folder, into = computer.scriptFolders.get(folder) ?? new Map());
+      into.set(name, { about, run: script });
       scriptReads.set(name, reads);
     },
     browsers: running,

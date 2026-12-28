@@ -135,9 +135,30 @@ test('a second command waits no longer than asked, and says for whom', async () 
 
 test('a command line that is wrong ends with 2 and does nothing', async () => {
   const world = await open();
-  for (const wrong of [['nope'], ['look', 'home'], ['look', 'home', 'not-an-address'], ['look', 'home', at('/'), '--fast'], ['close'], ['check', 'home', at('/'), '--wait']]) {
+  for (const wrong of [['nope'], ['look', 'home'], ['look', 'home', 'not-an-address'], ['look', 'home', at('/'), '--fast'], ['forget'], ['check', 'home', at('/'), '--wait']]) {
     assert.equal((await world.run(...wrong)).code, 2, wrong.join(' '));
   }
   assert.equal(world.browsers('home').length, 0);
-  for (const help of [[], ['help']]) assert.match((await world.run(...help)).out, /sign-in <profile>/);
+  for (const help of [[], ['help']]) assert.match((await world.run(...help)).out, /sign-in \[<profile>\]/);
+});
+
+test('a picture that does not come in three minutes is named as missing, and the text is kept', async () => {
+  const world = await open();
+  world.hold('picture');
+  const looking = await world.start('look', 'home', at('/'), '--picture', '--out', 'page');
+  await world.reached('picture');
+  await world.move({ later: 179_000 });
+  assert.equal(looking.code, null);
+  await world.move({ later: 1_000 });
+  assert.equal(looking.code, 1, looking.err);
+  assert.match(world.files('page')['page.txt']!, /Welcome/);
+  assert.match(json(world, 'page').missing[0], /^the picture did not come/);
+});
+
+test('the language of config.json is the one a page sees', async () => {
+  const world = await open();
+  assert.match((await world.run('look', 'home', at('/seen'))).out, /language: en-GB;/);
+  await world.run('close', 'home');
+  world.computer.config = { language: 'pl' };
+  assert.match((await world.run('look', 'home', at('/seen'))).out, /language: pl;/);
 });

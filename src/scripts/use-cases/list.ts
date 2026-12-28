@@ -1,13 +1,21 @@
-import { done, type Outcome } from '../../shared/domain/refusal.ts';
+import { profileOfFolder } from '../../browser/use-cases/area.ts';
+import type { Areas } from '../../browser/ports/areas.ts';
+import { known, type Command } from '../../browser/use-cases/command.ts';
+import { done, failed, isRefusal, type Outcome } from '../../shared/domain/refusal.ts';
 import { safe } from '../../shared/domain/secrets.ts';
 import { parseAbout } from '../domain/about.ts';
 import type { Library } from '../ports/library.ts';
 
-export async function listScripts(library: Library): Promise<Outcome> {
-  const { folder, scripts } = await library.list();
+/** Where no name is given and no area is found, it is the general folder: a person may have no areas at all. */
+export async function listScripts(command: Command & { library: Library; areas: Areas; folder: string }, given: string | null): Promise<Outcome> {
+  const name = given ?? await profileOfFolder(command, null);
+  if (isRefusal(name)) return failed(name);
+  const unknown = name === null ? null : await known(command, name);
+  if (unknown) return failed(unknown);
+  const { folder, scripts } = await command.library.list(name);
   const out = scripts.map(({ name, about }) => {
     const { does, page } = about === null ? { does: 'has no About.md', page: '' } : parseAbout(about);
     return safe`${name}\n${[page, does].filter(Boolean).map((line) => safe`    ${line}`).join('\n')}`;
   });
-  return done(out, scripts.length ? [] : [safe`no script in ${folder}`]);
+  return done([safe`scripts in ${folder}`, ...out], scripts.length ? [] : [safe`no script in ${folder}`]);
 }

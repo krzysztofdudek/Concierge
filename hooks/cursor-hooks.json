@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "command": "f=\"${CURSOR_PLUGIN_ROOT}/hooks/session-start.sh\"; if [ -f \"$f\" ]; then sh \"$f\" cursor; fi"
+      }
+    ]
+  }
+}

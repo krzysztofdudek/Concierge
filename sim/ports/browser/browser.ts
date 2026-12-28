@@ -1,6 +1,6 @@
 // The simulated browser knows pages, tabs, cookies of the session, requests and clicks, and no more.
 import type { Answered, Ask, Browser, Heard, Listener, Session, Tab } from '../../../src/browser/ports/browser.ts';
-import type { Computer, SimBrowser, SimTab } from '../computer.ts';
+import type { Computer, Question, SimBrowser, SimTab } from '../computer.ts';
 import { answer, render, type Element, type Page, type Response, type Sends } from './site.ts';
 
 type Ran = { address: string; page: Page | null; member: boolean; scrolled: boolean };
@@ -13,12 +13,13 @@ export function simulatedBrowser(computer: Computer, pid: number): Browser {
   };
 
   async function end(name: string) {
-    const profile = profileOf(name);
     await computer.gate(pid, 'end');
-    if (!profile.state) return false;
+    const profile = computer.profiles.get(name);
+    if (!profile?.state) return false;
     must(name);
     for (const one of computer.browsers) if (one.profile === name) one.alive = false;
     profile.state = null;
+    computer.writes.push({ pid, what: 'end', profile: name });
     computer.touch();
     return true;
   }
@@ -26,21 +27,35 @@ export function simulatedBrowser(computer: Computer, pid: number): Browser {
   return {
     async running(name) {
       await computer.gate(pid);
-      const profile = profileOf(name);
-      if (!profile.state?.ws) return null;
+      const profile = computer.profiles.get(name);
+      if (!profile?.state?.ws) return null;
       const browser = live(name);
+      if (browser?.silent) return { silent: browser.pid };
       if (browser) return session(computer, pid, browser);
       profile.state = null;
       return null;
     },
-    async start(name, window, note) {
+    async look(name) {
+      await computer.gate(pid);
+      const browser = computer.profiles.get(name)?.state?.ws ? live(name) : undefined;
+      if (!browser) return 'none';
+      return browser.silent ? { silent: browser.pid } : 'runs';
+    },
+    async fetched() {
+      await computer.gate(pid);
+      return computer.fetched;
+    },
+    async start(name, window, note, language) {
       await end(name);
       must(name);
+      // Chromium makes the folder it is given, so this would bring back a profile that was forgotten.
+      if (computer.holds(pid, name) && !computer.profiles.has(name)) computer.wrongs.push(`process ${pid} started a browser for ${name}, which is no profile`);
+      computer.writes.push({ pid, what: 'start', profile: name });
       if (!computer.fetched) { note('fetching Chromium into /made-up/browsers (once)'); computer.fetched = true; }
       await computer.gate(pid, 'spawn');
       // One with a window opens with an empty tab of its own.
       const tabs = window ? [{ owner: 0, address: 'about:blank', signIn: false }] : [];
-      const browser: SimBrowser = { pid: computer.nextPid(), profile: name, window, alive: true, tabs };
+      const browser: SimBrowser = { pid: computer.nextPid(), profile: name, window, alive: true, tabs, ...(language ? { language } : {}) };
       computer.browsers.push(browser);
       profileOf(name).state = { pid: browser.pid, window, ws: null };
       await computer.gate(pid, 'start');
@@ -121,22 +136,24 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   }
 
   /** One request and, unless it is held back, its answer. */
-  async function send(address: string, sends: Sends, sent: Parameters<typeof heard>[2] = {}): Promise<{ request: Heard; response: Response | null }> {
+  async function send(address: string, sends: Sends, sent: Parameters<typeof heard>[2] & { quiet?: boolean } = {}): Promise<{ request: Heard; response: Response | null }> {
     const body = sent.body ?? (sends.body === undefined ? undefined : JSON.stringify(sends.body));
     const request = heard(address, sends, { ...sent, ...(body === undefined ? {} : { body }) });
-    for (const one of listeners) one.asked?.(request);
+    // A file is fetched beside the page, so its listeners hear nothing of it.
+    const hearing = sent.quiet ? [] : listeners;
+    for (const one of hearing) one.asked?.(request);
     if (armed && !allows(sends.method, address)) { held.push(request); return { request, response: null }; }
     await there('answer');
     const url = new URL(address);
     computer.reached.push({ method: sends.method, address, command: pid });
     const headers = await request.headers();
     const response: Response = url.origin === computer.origin
-      ? answer(computer.site, { method: sends.method, path: url.pathname + url.search, headers, ...(body === undefined ? {} : { body }) })
+      ? answer(computer.site, { method: sends.method, path: url.pathname + url.search, headers, ...(body === undefined ? {} : { body }) }, computer)
       : { status: 200, type: 'application/json', body: '{}', headers: { 'content-type': 'application/json' }, member: false };
     const cookie = response.headers['set-cookie']?.split(';')[0];
     if (cookie) cookies().set(url.origin, cookie);
-    const answered: Answered = { ...request, status: response.status, type: response.type, challenge: response.headers['cf-mitigated'] ?? null, text: async () => response.body };
-    for (const one of listeners) one.answered?.(answered);
+    const answered: Answered = { ...request, status: response.status, type: response.type, challenge: response.headers['cf-mitigated'] ?? null, retryAfter: response.headers['retry-after'] ?? null, text: async () => response.body };
+    for (const one of hearing) one.answered?.(answered);
     return { request, response };
   }
 
@@ -179,7 +196,9 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     if ('greets' in element) return member ? element.greets.member : element.greets.stranger;
     return '';
   };
-  const textOf = () => shownPages().map(({ page }) => page.elements.map((element) => words(element, now.member)).filter(Boolean).join('\n')).join('\n\n');
+  // A made-up version: what counts is that nothing says it runs without a window or is driven.
+  const seen = () => `automated: false; language: ${browser.language ?? 'en-GB'}; agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/1.0.0.0 Safari/537.36`;
+  const textOf = () => shownPages().map(({ page }) => page.elements.map((element) => ('seen' in element ? seen() : words(element, now.member))).filter(Boolean).join('\n')).join('\n\n');
 
   async function click(text: string) {
     await there('click');
@@ -190,8 +209,19 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     return true;
   }
 
+  /** Writes a question of the command down, and gives back what writes down its answer. */
+  function question(address: string) {
+    const one: Question = { command: pid, site: originOf(address), at: computer.now };
+    computer.questions.push(one);
+    return (status: number, retryAfter: string | null) => {
+      one.answered = computer.now;
+      if ((status === 429 || status === 503) && retryAfter) one.notBefore = /^\d+$/.test(retryAfter) ? computer.now + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+    };
+  }
+
   async function ask({ address, method, headers, body, credentials, mode, redirect }: Ask) {
     await there('ask');
+    const answeredWith = question(address);
     let at = address;
     for (let hop = 0; hop < 5; hop++) {
       const cross = originOf(at) !== originOf(now.address);
@@ -200,7 +230,10 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       const { response } = await send(at, { method, path: at, headers: sent }, body === undefined ? {} : { body });
       if (!response) return { came: false as const, why: 'held back' };
       const next = response.headers.location;
-      if (!next) return { came: true as const, status: response.status, address: at, headers: response.headers, text: response.body };
+      if (!next) {
+        answeredWith(response.status, response.headers['retry-after'] ?? null);
+        return { came: true as const, status: response.status, address: at, headers: response.headers, text: response.body };
+      }
       if (redirect === 'error') return { came: false as const, why: 'a redirect' };
       at = new URL(next, at).href;
     }
@@ -249,12 +282,17 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     },
     async file(address) {
       await there('file');
+      const answeredWith = question(address);
       let at = address;
       for (let hop = 0; hop < 5; hop++) {
-        const { response } = await send(at, { method: 'GET', path: at });
+        const { response } = await send(at, { method: 'GET', path: at }, { quiet: true });
         const next = response?.headers.location;
         if (!response) break;
-        if (!next) return { came: true, status: response.status, address: at, challenge: null, body: new TextEncoder().encode(response.body) };
+        if (!next) {
+          const retryAfter = response.headers['retry-after'] ?? null;
+          answeredWith(response.status, retryAfter);
+          return { came: true, status: response.status, address: at, challenge: null, retryAfter, body: new TextEncoder().encode(response.body) };
+        }
         at = new URL(next, at).href;
       }
       return { came: false, why: 'it did not come' };
@@ -275,6 +313,12 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       return { arm: () => { armed = true; }, held: () => held, stop: async () => { armed = false; } };
     },
     scriptPage,
+    async gone() {
+      while (browser.alive && browser.tabs.includes(tab)) {
+        await computer.changed();
+        await computer.gate(pid);
+      }
+    },
     async close() {
       await computer.gate(pid);
       if (browser.tabs.includes(tab)) computer.closeTabs(browser, (one) => one === tab);

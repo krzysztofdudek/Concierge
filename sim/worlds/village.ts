@@ -22,6 +22,7 @@ const site: Site = {
       { link: 'Tools', to: '/tools' }, { link: 'Search', to: '/search' }, { link: 'Files', to: '/files' },
       { frame: '/hours', shown: true }, { frame: '/staff-note', shown: false },
     ] } },
+    '/seen': { page: { title: 'What a page sees', elements: [{ seen: true }] } },
     '/hours': { page: { title: 'Hours', elements: [{ text: 'Open on Tuesdays' }] } },
     '/staff-note': { page: { title: 'Note', elements: [{ text: 'The key is under the pot' }] } },
     '/sign-in': { page: { title: 'Sign in', elements: [{ password: '/sign-in' }] } },
@@ -45,12 +46,18 @@ const site: Site = {
     '/api/search': { api: {}, echo: true },
     '/api/delete': { api: { deleted: true }, changes: true },
     '/api/busy': { status: 429 },
+    '/api/twice': { busy: 429, times: 2, after: '2', api: { came: 'twice' } },
+    '/api/dated': { busy: 429, times: 1, after: { inSeconds: 90 }, api: { came: 'dated' } },
+    '/api/in-an-hour': { busy: 429, times: Infinity, after: '3600', api: {} },
+    '/api/once': { busy: 429, free: 1, times: Infinity, api: { came: 'once' } },
+    '/api/unwell': { busy: 503, times: 1, api: { came: 'unwell' } },
     '/api/locked': { status: 403 },
     '/refused': { status: 403 },
     '/unauthorised': { status: 401 },
     '/slow-down': { status: 429 },
     '/captcha': { redirect: '/captcha/check' },
     '/captcha/check': { page: { title: 'Are you a person?', elements: [{ text: 'Pick every saw' }] } },
+    '/again': { page: { title: 'Again', elements: [{ text: 'Once more' }], loads: [{ method: 'GET', path: '/api/once' }] } },
     '/busy': { page: { title: 'Busy', elements: [{ text: 'One moment' }], loads: [{ method: 'GET', path: '/api/busy' }] } },
     '/shrug': { page: { title: 'Shrug', elements: [{ text: 'Never mind' }], loads: [{ method: 'GET', path: '/api/locked' }] } },
   },
@@ -62,6 +69,11 @@ export const village = {
   /** The made-up addresses of the site and of another site, in memory. */
   origin: 'http://tools.hollowmere.example',
   elsewhere: 'http://partner.example',
+  folder: 'hollowmere/shed',
+  areas: [
+    { name: 'Home', recognise: { folders: ['~/hollowmere/**'] } },
+    { name: 'Tool Library', recognise: { repositories: ['git.hollowmere.example/tools/*'] } },
+  ],
   /** What must never be printed or saved. */
   secrets: [token, cookie.value, ticket, 'search-secret-58', 'csrf-secret-2290', site.account.password],
 };

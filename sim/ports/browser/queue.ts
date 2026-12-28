@@ -28,11 +28,11 @@ export function simulatedQueue(computer: Computer, pid: number): Queue {
           await computer.gate(pid);
           const has = holder(profile);
           const ahead = has ?? live(profile).find((one) => one.id !== id);
-          return { first: live(profile)[0]?.id === id, held: has !== undefined, ahead: ahead ? waiting(ahead) : null };
+          return { first: live(profile)[0]?.id === id, held: has !== undefined, ahead: ahead ? waiting(ahead) : null, gone: !live(profile).some((one) => one.id === id) };
         },
         async hold() {
           await computer.gate(pid, 'hold');
-          if (holder(profile)) return false;
+          if (holder(profile) || !live(profile).some((one) => one.id === id)) return false;
           computer.held.set(profile, id);
           computer.holding.add({ profile, id, pid });
           computer.touch();
@@ -46,10 +46,18 @@ export function simulatedQueue(computer: Computer, pid: number): Queue {
           await computer.gate(pid);
           if (computer.held.get(profile) === id) computer.held.delete(profile);
           for (const one of computer.holding) if (one.id === id) computer.holding.delete(one);
-          computer.queues.set(profile, live(profile).filter((one) => one.id !== id));
+          if (computer.queues.has(profile)) computer.queues.set(profile, live(profile).filter((one) => one.id !== id));
           computer.touch();
         },
       };
+    },
+    async drop(profile) {
+      await computer.gate(pid, 'drop queue');
+      computer.queues.delete(profile);
+      computer.held.delete(profile);
+      for (const one of computer.holding) if (one.profile === profile) computer.holding.delete(one);
+      computer.writes.push({ pid, what: 'drop queue', profile });
+      computer.touch();
     },
     async look(profile) {
       await computer.gate(pid);

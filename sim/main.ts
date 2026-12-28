@@ -72,6 +72,8 @@ async function signIn(home: string, origin: string, concierge: (...args: string[
   const ran = await concierge('run', PROFILE, script, '--site', origin, '--email', email, '--secret', password, '--out', join(script, 'out'));
   if (ran.status !== 0) throw new Error(ran.stderr);
   rmSync(script, { recursive: true });
+  // No `sign-in` ended here, so `status` would say that nobody signed in.
+  rmSync(join(home, 'data', 'local', 'profiles', PROFILE, 'concierge-nobody-signed-in'), { force: true });
 }
 
 async function demo(window: boolean) {

@@ -14,16 +14,30 @@ export const DEFAULT_WAIT_MIN = 60;
 export type Command = {
   clock: Clock; profiles: Profiles; queue: Queue; browser: Browser; say(line: Safe): void;
   tabs: Set<Tab>; turns: Set<Turn>;
+  /** Set once the command is told to stop from outside. */
+  stopping?: boolean;
 };
 
 export const badName = (name: string): Refusal | null => isProfileName(name)
   ? null
   : refuse('wrong', safe`a profile name is small letters, digits and dashes, not "${name}"`);
 
+export const noProfile = (name: string): Refusal => refuse('wrong', safe`there is no profile "${name}": make it with "concierge profiles add ${name}"`);
+
+/** Finishes what a `forget` of this name left. Its line and its queue are a new profile's once there is one. */
+export async function finishForgotten({ profiles, queue }: Command, name: string): Promise<Refusal | null> {
+  if (!(await profiles.has(name))) {
+    await profiles.dropSettings(name);
+    await queue.drop(name);
+  }
+  const why = await profiles.erase(name);
+  return why === null ? null : refuse('failed', safe`${why}`);
+}
+
 export async function known(command: Command, name: string): Promise<Refusal | null> {
   const bad = badName(name);
   if (bad) return bad;
-  if (!(await command.profiles.has(name))) return refuse('wrong', safe`there is no profile "${name}": make it with "concierge profiles add ${name}"`);
+  if (!(await command.profiles.has(name))) return noProfile(name);
   const warning = await command.profiles.mend(name);
   if (warning) command.say(safe`${warning}`);
   return null;
@@ -31,8 +45,14 @@ export async function known(command: Command, name: string): Promise<Refusal | n
 
 export async function turnOf(command: Command, name: string, what: string, waitMin = DEFAULT_WAIT_MIN): Promise<Turn | Refusal> {
   const turn = await takeTurn(command, name, what, waitMin * 60_000);
-  if (!isRefusal(turn)) command.turns.add(turn);
-  return turn;
+  if (isRefusal(turn)) return turn;
+  command.turns.add(turn);
+  // It may have been forgotten since it was asked for, and a browser would make its folder again.
+  if (await command.profiles.has(name)) return turn;
+  if (!(await turn.others())) await command.queue.drop(name);
+  await turn.release();
+  command.turns.delete(turn);
+  return noProfile(name);
 }
 
 /** A browser that runs, and what is to be closed in it. Call `tidy` only once the command has tabs of its own: a browser with a window may end with its last one. */
@@ -54,7 +74,8 @@ export async function ensureBrowser(command: Command, name: string, window: bool
     await browser.end(name);
     break;
   }
-  const started = await browser.start(name, window, (line) => say(safe`${line}`));
+  const language = (await command.profiles.language()) ?? undefined;
+  const started = await browser.start(name, window, (line) => say(safe`${line}`), language);
   const session = started ? await browser.running(name) : null;
   if (!session || 'silent' in session) return refuse('failed', safe`Chromium did not start for "${name}"${window ? ' (is there a screen?)' : ''}`);
   return { session, tidy: async () => { await session.closeRestored(); await closeAbandoned(command, session); } };

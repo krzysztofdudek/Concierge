@@ -23,7 +23,10 @@ const FILES = { memory: 'test/behaviour/**/*.test.ts', contracts: 'test/contract
  * Where commands wait for each other the number varies: whoever waits asks `ps` again each time it looks. */
 const PROGRAMS_MOST = { 'test/contracts/browser/browser.test.ts': 8, 'test/contracts/browser/profiles.test.ts': 3, 'test/contracts/browser/queue.test.ts': 14, 'test/smoke/program.test.ts': 60 };
 /** Tests that may be skipped, as 'the name of the test': 'why, and who allowed it'. */
-const MAY_SKIP = {};
+const MAY_SKIP = {
+  'real browser: with a window a page sees what it sees without one': 'opens a window, so it runs only on a virtual screen (CONCIERGE_VIRTUAL_SCREEN); the order for the first Linux trial allowed it',
+  'real program: a profile with a window keeps one browser from command to command, and its sign-in after the person closes the window': 'opens windows, so it runs only on a virtual screen (CONCIERGE_VIRTUAL_SCREEN); the order for the first Linux trial allowed it',
+};
 
 /** Far from UTC, so that a day or an hour taken from the zone of the machine shows, whatever that zone is. */
 const ZONE = 'Pacific/Kiritimati';

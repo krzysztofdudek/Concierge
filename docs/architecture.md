@@ -10,7 +10,7 @@ TypeScript that Node 24 runs as it stands, without a build, and one package, `pl
 
 | Folder | Holds |
 |---|---|
-| `config/config.json` | `scripts`, the folder of scripts; `profiles.<name>.window` |
+| `config/config.json` | `scripts`, the folder of scripts; `profiles.<name>.scripts`, one for a profile alone; `profiles.<name>.window`; `language` |
 | `data/results/` | the results of runs that named no folder |
 | `data/local/profiles/`, `data/local/turns/` | the profiles, mode 700, and their queues. `data/local` stays on this computer and is marked so for backup programs; whoever syncs or tidies `~/.oma` leaves it out. The queue is no cache: emptying it would let two in at once |
 | `program/browsers/` | Concierge's own Chromium. Another Playwright on the computer never cleans it away, and it never cleans away theirs |
@@ -19,7 +19,7 @@ TypeScript that Node 24 runs as it stands, without a build, and one package, `pl
 
 | Area | Holds |
 |---|---|
-| `src/browser/` | profiles, the turns, sign-in, a tab in the profile's turn, what an answer of a page means (signed out, refused) |
+| `src/browser/` | profiles, the area of a folder, the turns, sign-in, a tab in the profile's turn, the pace towards a site, what an answer of a page means (signed out, refused) |
 | `src/pages/` | `look`, `requests`, `check` |
 | `src/scripts/` | `run`, `scripts`, and what a script gets |
 | `src/shared/` | the clock, the results, and the secrets that are taken out |
@@ -32,15 +32,33 @@ TypeScript that Node 24 runs as it stands, without a build, and one package, `pl
 |---|---|---|
 | `shared/clock` | the moment; `wait(condition, until)`, where the condition may be asked of something outside: the only waiting of our own. Adapters get it handed in. Limits that Playwright keeps itself stay in its adapter | the system |
 | `shared/results` | a folder of results, a plain file in it | the disk |
-| `browser/profiles` | the profiles there are, a new one, its folder's marks, whether it keeps a window; marks and rights set again when a profile is used | the disk |
-| `browser/queue` | join, who is first, hold, leave, who has tabs open, whether a certain command still lives; the dead are gone | the disk and the processes |
-| `browser/browser` | the browser of a profile: running or not, start (it fetches Chromium when there is none), end; the window: how many tabs it has, whether the person closed it. A tab: open an address and hear what came back (where it ended, the status, what kind of refusal its headers show); settled; address, title, text with frames, picture, HTML; whether it asks for a password; links to files, a file; click, scroll; the requests of its page, its workers and the windows it opens, each with its answer; ask from inside the page; hold back what is not a GET; close. Each tab knows the command it belongs to, and those of a dead command can be closed | Chromium through `playwright-core` |
-| `scripts/library` | the learned scripts: their list, their `About.md`, one of them to run | the disk |
+| `browser/areas` | given a folder, the names of the areas whose cards fit it best, and the cards that cannot be read. What fits is decided in `browser/domain/`, for both sides alike | the cards and git's files on the disk |
+| `browser/profiles` | the profiles there are, a new one, its folder's marks, whether it keeps a window, its own scripts folder; marks and rights set again when a profile is used; the language of the configuration; whether a sign-in ever ended there; what keeps the settings from being read or a folder from being written; set one aside, list what is set aside, erase it, take its line out of the configuration | the disk |
+| `browser/queue` | join, who is first, hold, leave, who has tabs open, whether a certain command still lives; delete a profile's queue; the dead are gone | the disk and the processes |
+| `browser/browser` | the browser of a profile: running or not, start (it fetches Chromium when there is none), end; whether it runs and answers, asked without touching it; whether Chromium is there; the window: how many tabs it has, whether the person closed it. A tab: open an address and hear what came back (where it ended, the status, what kind of refusal its headers show); settled; address, title, text with frames, picture, HTML; whether it asks for a password; links to files, a file; what an answer says in `Retry-After`; click, scroll; the requests of its page, its workers and the windows it opens, each with its answer; ask from inside the page; hold back what is not a GET; say when it is gone; close. A picture has no limit of its own: the use case gives it one. Each tab knows the command it belongs to, and those of a dead command can be closed | Chromium through `playwright-core` |
+| `scripts/library` | the learned scripts of a profile, from its own folder or else the general one: their list, their `About.md`, one of them to run | the disk |
+
+The real browser is started as a process with these arguments, and no more:
+
+| Argument | Why |
+|---|---|
+| `--user-data-dir`, `--remote-debugging-port=0` | the profile's own folder, and a free port by which each command attaches |
+| `--no-first-run`, `--no-default-browser-check`, `--window-size=1440,900` | no questions of a first start, a window of a usual size |
+| `--disable-blink-features=AutomationControlled` | it starts as an ordinary browser does; `--enable-automation` is never given |
+| `--user-agent`, without a window only | the one of an ordinary desktop Chrome of the version at hand on this system, where Chromium would say that it has no window |
+| `--accept-lang`, and `LANGUAGE` on Linux | only with `"language"` in `config.json` |
+| `--restore-last-session`, `--disable-features=DestroyProfileOnBrowserClose` | the browser outlives its command, and a sign-in of the session outlives the browser |
+| `--use-mock-keychain` on a Mac, `--password-store=basic` else | no keyring of the computer is asked |
+| `--headless`, `--no-startup-window`, or `about:blank` | without a window, or with one |
+| `--keep-alive-for-test`, with a window outside a Mac | the process stays when the last window is closed |
+
+Outside a Mac the preference `session.restore_on_startup` is set and the saved tabs are removed before a start: without the first, Chromium drops session cookies with its last tab, and the second keeps the old tabs away.
 
 A port speaks the language of the product. `playwright-core` is imported in `src/browser/adapters/browser/` and nowhere else. A script of the person gets the real page of Playwright, handed through the port as `unknown`. In the simulator it gets a page that knows `goto`, `url`, `title`, `getByText(...).click()`, `locator(...).innerText()` and `waitForLoadState`, and whose `goto` is heard like the real one. Anything else, `evaluate` above all, it refuses by name.
 
 ## What always holds
 
+- `look` gives a picture three minutes, by the clock. A run ends once its tab is gone, whatever its script waits for.
 - The browser is started, ended and restarted only in the turn of its profile. So two commands at once start one browser. Whatever ends a browser first waits until no script has a tab open.
 - What was settled before a wait is checked again after it: whether the browser still runs, whether the window is still open, who holds the turn.
 - The browser is written down as soon as its process exists, so one whose start was cut can still be found and ended.
@@ -108,14 +126,14 @@ Whoever writes code leaves the law as it is.
 A made-up website stands behind it, described once as data in `sim/worlds/`: a small tool library of an invented village, with a sign-in of its own address and one shown in place, a list that loads by an API as it is scrolled, a search that reads by POST with a header the page makes, a button that deletes, files (one only for those signed in, one missing), a frame, pages that refuse with 401, 403, 429 and a captcha, and invented accounts. It is shown in two ways:
 
 - **To the simulated browser,** in memory. It knows pages, tabs, cookies of the session, requests and clicks, and no more.
-- **To the real Chromium,** as a small web server on this computer, made from the same description. Against it the contract of the browser port runs on both sides, without a window on the real one. What needs a window, a person who signs in and closes it, the simulator alone shows; on the real side it is tried live, and an agent explores by hand.
+- **To the real Chromium,** as a small web server on this computer, made from the same description. Against it the contract of the browser port runs on both sides, without a window on the real one. What needs a window, a person who signs in and closes it, the simulator shows; on the real side two runs show it on a virtual screen, and an agent explores by hand.
 
 The moves of a world: a command starts, the person signs in or closes the window, an answer or an operation is held and released, a command or the browser is killed, the site signs everybody out. What a version saved lies in `test/saved-worlds/`: `config.json`, the state file of a profile and a ticket of the queue. A file there is never edited after its release.
 
-A command that is killed loses its ports at once and its process counts as dead; nothing of it is cleaned up. After every move this must hold: one browser at most for a profile; one holder of its turn; no tab of a command that ended; nothing but GET and HEAD reached the site unless the agent said that it reads; no secret of the world in what was printed or saved.
+A command that is killed loses its ports at once and its process counts as dead; nothing of it is cleaned up. After every move this must hold: one browser at most for a profile; one holder of its turn; no tab of a command that ended; nothing but GET and HEAD reached the site unless the agent said that it reads; no secret of the world in what was printed or saved; no two questions of a command, by `call` or for a file, to one site closer than 0.3 seconds, and none before the time the site asked for. The clock stands until a move changes it, so a world moves it for whoever waits for a site.
 
 `node sim/main.ts demo` serves the website for the shipped `concierge`, with slow answers, in a `CONCIERGE_HOME` of its own that goes when it ends. It signs a profile in by itself, without a window, and prints the address, the accounts and the first lines to try. With `--window` a person signs in instead.
 
 ## Tests
 
-As the skill says, by its table "Where a test belongs": behaviour in a world, one contract for both sides of each port, a few whole runs of the shipped program. The clock, the results and the small ports have their contract too. The skill holds but for one thing: nobody plants faults on purpose. So `planted.mjs`, its list and `proved.mjs` are not taken over. Then a change is tried live on a real computer.
+As the skill says, by its table "Where a test belongs": behaviour in a world, one contract for both sides of each port, a few whole runs of the shipped program. The clock, the results and the small ports have their contract too. The skill holds but for one thing: nobody plants faults on purpose. So `planted.mjs`, its list and `proved.mjs` are not taken over. Two runs open windows, one in the browser's contract and one of the whole program: only where `CONCIERGE_VIRTUAL_SCREEN` says that the screen is nobody's, else it is printed as skipped. Then a change is tried live on a real computer.

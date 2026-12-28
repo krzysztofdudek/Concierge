@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { makePace } from '../../../sim/pace.ts';
@@ -121,6 +121,18 @@ function contract(side: string, make: () => Promise<Side>) {
     assert.equal(away.came, false);
   });
 
+  on('an answer that says to wait says for how long, to the page and to whoever listens, and for a file', async (tab, at) => {
+    await open(tab, at('/'));
+    const heard: (string | null)[] = [];
+    tab.listen({ answered: (answer) => heard.push(answer.retryAfter) });
+    const asked = await tab.ask({ address: at('/api/in-an-hour'), method: 'GET', headers: {}, credentials: 'same-origin' });
+    assert.ok(asked.came && asked.status === 429 && asked.headers['retry-after'] === '3600');
+    await tab.settled();
+    assert.deepEqual(heard, ['3600']);
+    const file = await tab.file(at('/api/in-an-hour'));
+    assert.ok(file.came && file.retryAfter === '3600');
+  });
+
   on('a script gets a page that goes where it is told, and is heard', async (tab, at) => {
     const heard: string[] = [];
     tab.listen({ asked: (request) => heard.push(request.address) });
@@ -143,6 +155,75 @@ function contract(side: string, make: () => Promise<Side>) {
     await later.leave();
     await mine.close();
     await person.close();
+  });
+  test(`${side} browser: whether it runs and answers is told without touching its tabs`, async () => {
+    await ready();
+    const before = session.tabCount();
+    assert.equal(await made.browser.look('p'), 'runs');
+    assert.equal(await made.browser.look('never'), 'none');
+    assert.equal(session.tabCount(), before);
+  });
+  test(`${side} browser: a tab says when it is gone, also with the browser`, async () => {
+    await ready();
+    const [one, other] = [await session.tab(), await session.tab()];
+    const [first, second] = [one.gone(), other.gone()];
+    await one.close();
+    await first;
+    await made.browser.end('p');
+    await second;
+    await session.leave();
+    await made.browser.start('p', false, () => {});
+    session = await made.browser.running('p') as Session;
+    await session.closeRestored();
+  });
+  test(`${side} browser: a session cookie outlives the last tab`, async () => {
+    await ready();
+    await session.closeRestored();
+    const tab = await session.tab();
+    await tab.open(`${made.origin}/sign-in`);
+    await tab.ask({ address: `${made.origin}/sign-in`, method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: String(new URLSearchParams(village.site.account)), credentials: 'same-origin' });
+    await tab.close();
+    assert.equal(session.tabCount(), 0);
+    const again = await session.tab();
+    await again.open(`${made.origin}/loans`);
+    assert.equal(again.address(), `${made.origin}/loans`);
+    await again.close();
+  });
+  test(`${side} browser: a tab that was open when the browser ended does not come back with the next one`, async () => {
+    await ready();
+    const left = await session.tab();
+    await left.open(`${made.origin}/hours`);
+    await session.leave();
+    await made.browser.end('p');
+    await made.browser.start('p', false, () => {});
+    session = await made.browser.running('p') as Session;
+    await session.closeRestored();
+    const own = await session.tab();
+    await own.open(`${made.origin}/`);
+    assert.equal(session.tabCount(), 1);
+    await own.close();
+  });
+  test(`${side} browser: without a window a page sees an ordinary browser, in the language it was given`, async () => {
+    await ready();
+    const restart = async (language: string) => {
+      await session.leave();
+      await made.browser.end('p');
+      await made.browser.start('p', false, () => {}, language);
+      session = await made.browser.running('p') as Session;
+      await session.closeRestored();
+    };
+    const seen = async () => {
+      const tab = await session.tab();
+      await tab.open(`${made.origin}/seen`);
+      const { text } = await tab.text();
+      await tab.close();
+      return text;
+    };
+    const own = await seen();
+    assert.match(own, /^automated: false; language: \S+; agent: Mozilla\/5\.0 \(.*Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/);
+    assert.doesNotMatch(own, /Headless/);
+    await restart('pl');
+    assert.match(await seen(), /language: pl;/);
   });
   test(`${side} browser: a session cookie survives the end of the browser`, async () => {
     await ready();
@@ -188,6 +269,30 @@ contract('real', async () => {
 
 after(async () => { for (const end of ends.reverse()) await end(); });
 
+// Windows open only where somebody says the screen is nobody's: never by DISPLAY alone, which a desktop has too.
+const NO_SCREEN = process.env.CONCIERGE_VIRTUAL_SCREEN ? false : 'no virtual screen';
+
+test('real browser: with a window a page sees what it sees without one', { skip: NO_SCREEN }, async (t) => {
+  const home = scratch(t);
+  profileIn(home, 'p');
+  const server = await serve(village);
+  t.after(() => server.close());
+  const browser = chromiumBrowser(options(home));
+  const seen: string[] = [];
+  for (const window of [false, true]) {
+    assert.equal(await browser.start('p', window, () => {}), true);
+    const session = await browser.running('p') as Session;
+    const tab = await session.tab();
+    await tab.open(`${server.origin}/seen`);
+    seen.push((await tab.text()).text);
+    await tab.close();
+    await session.leave();
+    await browser.end('p');
+  }
+  assert.match(seen[1]!, /^automated: false;/);
+  assert.equal(seen[0], seen[1]);
+});
+
 test('real browser: a start is written down at once, so one that is cut can be found and ended', async (t) => {
   const home = scratch(t);
   const state = join(profileIn(home, 'cut'), 'concierge.json');
@@ -197,6 +302,8 @@ test('real browser: a start is written down at once, so one that is cut can be f
   const { pid, ws } = JSON.parse(readFileSync(state, 'utf8')) as { pid: number; ws: null };
   assert.equal(ws, null);
   assert.equal(await browser.running('cut'), null);
+  assert.equal(await browser.look('cut'), 'none');
+  assert.equal(await browser.fetched(), true);
   assert.equal(await browser.end('cut'), true);
   assert.equal(await starting, false);
   assert.equal(lives(pid), false);
@@ -217,6 +324,33 @@ test('real browser: a state file that is empty or half is read as none, and the 
   assert.equal(lives(pid), false);
 });
 
+test('real browser: a Chromium that lacks a system library says which, and what brings it', async (t) => {
+  const home = scratch(t);
+  profileIn(home, 'p');
+  const exe = join(home, 'chromium');
+  writeFileSync(exe, '#!/bin/sh\necho "$0: error while loading shared libraries: libnone.so.1: cannot open shared object file" >&2\nexit 127\n');
+  chmodSync(exe, 0o700);
+  const notes: string[] = [];
+  assert.equal(await chromiumBrowser({ ...options(home), executable: exe }).start('p', false, (line) => notes.push(line)), false);
+  assert.match(notes.join('\n'), /libnone\.so\.1.*npx playwright-core install-deps chromium/);
+});
+
+test('real browser: a Chromium that has no sandbox it may use says what allows one, and never to switch it off', async (t) => {
+  const home = scratch(t);
+  profileIn(home, 'p');
+  const exe = join(home, 'chromium');
+  writeFileSync(exe, '#!/bin/sh\necho "$*" >> "$0.args"\necho "FATAL:zygote_host_impl_linux.cc] No usable sandbox! If you want to live on the edge use --no-sandbox." >&2\nkill -TRAP $$\n');
+  chmodSync(exe, 0o700);
+  const notes: string[] = [];
+  assert.equal(await chromiumBrowser({ ...options(home), executable: exe }).start('p', false, (line) => notes.push(line)), false);
+  assert.match(notes.join('\n'), /no sandbox it may use.*AppArmor.*userns.*user namespaces/);
+  assert.doesNotMatch(notes.join('\n'), /--no-sandbox/);
+  // The start that only hears the reason asks no keyring of the computer either.
+  const keyring = process.platform === 'darwin' ? '--use-mock-keychain' : '--password-store=basic';
+  const starts = readFileSync(`${exe}.args`, 'utf8').trim().split('\n');
+  assert.deepEqual(starts.map((args) => args.split(' ').includes(keyring)), [true, true]);
+});
+
 test('real browser: ending a profile leaves the process of a profile with a longer name alone', async (t) => {
   const home = scratch(t);
   profileIn(home, 'a');
@@ -227,6 +361,8 @@ test('real browser: ending a profile leaves the process of a profile with a long
   await looked(() => existsSync(join(longer, 'concierge.json')), 'the other written down');
   const { pid } = JSON.parse(readFileSync(join(longer, 'concierge.json'), 'utf8')) as { pid: number };
   writeFileSync(join(home, 'data', 'local', 'profiles', 'a', 'concierge.json'), JSON.stringify({ pid, window: false, ws: 'ws://127.0.0.1:9/none' }));
+  assert.equal(await other.look('a'), 'none');
+  assert.equal(existsSync(join(home, 'data', 'local', 'profiles', 'a', 'concierge.json')), true);
   assert.equal(await other.running('a'), null);
   await other.end('a');
   assert.equal(lives(pid), true);

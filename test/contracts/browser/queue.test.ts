@@ -52,6 +52,20 @@ function contract(side: string, make: (t: TestContext) => Side) {
     const mine = await queue.join('p', 'next', false);
     assert.deepEqual([(await mine.state()).first, await mine.hold()], [true, true]);
   });
+  test(`${side} queue: a place in a queue that was deleted is gone, takes no turn and frees nobody else's`, async (t) => {
+    const { queue } = make(t);
+    const holder = await queue.join('p', 'forget', false);
+    await holder.hold();
+    const behind = await queue.join('p', 'look', false);
+    assert.equal((await behind.state()).gone, false);
+    await queue.drop('p');
+    assert.deepEqual([(await behind.state()).gone, await behind.hold()], [true, false]);
+    const newcomer = await queue.join('p', 'new', false);
+    assert.equal(await newcomer.hold(), true);
+    await holder.leave();
+    await behind.leave();
+    assert.equal((await queue.look('p')).holder?.what, 'new');
+  });
 }
 
 contract('simulated', () => {

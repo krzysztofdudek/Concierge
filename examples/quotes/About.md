@@ -6,4 +6,4 @@
 
 **Needs:** nothing, no sign-in. `--pages <n>` stops after n pages.
 
-**Learned:** the page loads `/api/quotes?page=N` (JSON, `quotes` and `has_next`) as it is scrolled. No special headers are needed.
+**Learned:** the page loads `/api/quotes?page=N` (JSON, `quotes` and `has_next`) as it is scrolled. No special headers are needed. Concierge leaves half a second between two pages.

@@ -1,6 +1,6 @@
 // The queue is a folder: one ticket per place, named by the time it came, and `held`, the file of the one whose turn it is.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { link, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Clock } from '../../../shared/ports/clock.ts';
@@ -30,10 +30,12 @@ const read = async (file: string): Promise<Ticket | null> => {
   }
 };
 
+// Of this very process, so asked once for good.
+let own: string | null | undefined;
+
 export function diskQueue(home: string, clock: Clock, { onDead }: { onDead?: () => Promise<void> } = {}): Queue {
   const seen = new Set<string>();
   const files = new Set<string>();
-  let own: string | null | undefined;
   let seq = 0;
   const ownStart = () => (own === undefined ? (own = startOf(process.pid)) : own);
   const dirOf = (profile: string) => join(home, 'data', 'local', 'turns', profile);
@@ -74,7 +76,10 @@ export function diskQueue(home: string, clock: Clock, { onDead }: { onDead?: () 
   async function claim(dir: string, ticket: string, dead: Ticket) {
     for (let n = 0; ; n++) {
       const mark = join(dir, `cleared-${dead.pid}-${dead.since}-${n}`);
-      try { await link(ticket, mark); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+      try { await link(ticket, mark); return true; } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      }
       if (lives(await read(mark))) return false;
     }
   }
@@ -103,7 +108,7 @@ export function diskQueue(home: string, clock: Clock, { onDead }: { onDead?: () 
           const queue = await tickets(dir);
           const other = await holder(dir);
           const ahead = other ?? queue.find((t) => t.name !== name);
-          return { first: queue[0]?.name === name, held: other !== null, ahead: ahead ? waiting(ahead) : null };
+          return { first: queue[0]?.name === name, held: other !== null, ahead: ahead ? waiting(ahead) : null, gone: !existsSync(file) };
         },
         async hold() {
           const before = await read(held);
@@ -115,7 +120,7 @@ export function diskQueue(home: string, clock: Clock, { onDead }: { onDead?: () 
             if (now && now.pid === before.pid && now.since === before.since) await rm(held, { force: true });
           }
           try { await link(file, held); } catch (e) {
-            if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+            if (['EEXIST', 'ENOENT'].includes((e as NodeJS.ErrnoException).code ?? '')) return false;
             throw e;
           }
           holds = true;
@@ -125,13 +130,17 @@ export function diskQueue(home: string, clock: Clock, { onDead }: { onDead?: () 
           return (await tickets(dir)).filter((t) => t.name !== name).map(waiting);
         },
         async leave() {
-          if (holds) await rm(held, { force: true });
+          // Without its ticket the queue was deleted, and a `held` there now is another's.
+          if (holds && existsSync(file)) await rm(held, { force: true });
           holds = false;
           await rm(file, { force: true });
           files.delete(file);
         },
       };
       return place;
+    },
+    async drop(profile) {
+      await rm(dirOf(profile), { recursive: true, force: true, maxRetries: 5 });
     },
     async look(profile) {
       const has = await holder(dirOf(profile));

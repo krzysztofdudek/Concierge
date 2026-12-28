@@ -1,6 +1,6 @@
 import { done, failed, type Outcome } from '../../shared/domain/refusal.ts';
 import { safe } from '../../shared/domain/secrets.ts';
-import { badName, type Command } from './command.ts';
+import { badName, finishForgotten, type Command } from './command.ts';
 
 export async function listProfiles({ profiles }: Command): Promise<Outcome> {
   const out = [];
@@ -8,9 +8,14 @@ export async function listProfiles({ profiles }: Command): Promise<Outcome> {
   return done(out);
 }
 
-export async function addProfile({ profiles }: Command, name: string): Promise<Outcome> {
+export async function addProfile(command: Command, name: string): Promise<Outcome> {
+  const { profiles } = command;
   const bad = badName(name);
   if (bad) return failed(bad);
+  if ((await profiles.leftovers()).includes(name)) {
+    const stuck = await finishForgotten(command, name);
+    if (stuck) return failed(stuck);
+  }
   const warning = await profiles.add(name);
   return done([safe`profile "${name}" is made`], warning ? [safe`${warning}`] : []);
 }

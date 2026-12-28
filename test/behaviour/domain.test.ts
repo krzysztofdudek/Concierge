@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { judge, refusalOf } from '../../src/browser/domain/answer.ts';
+import { RETRY_MS, retryMs } from '../../src/browser/domain/pace.ts';
 import { namesFolder } from '../../src/browser/domain/profile.ts';
 import { parseAbout } from '../../src/scripts/domain/about.ts';
 import { safeHtml, safeText, safeUrl } from '../../src/shared/domain/secrets.ts';
@@ -13,6 +14,15 @@ test('tells a sign-in page from another', () => {
   for (const url of ['https://a.example/', 'https://a.example/blog/logins-explained', 'https://a.example/?next=/login', 'about:blank']) {
     assert.equal(isSignInUrl(url), false, url);
   }
+});
+
+test('of a Retry-After that came more than once the longest wait counts', () => {
+  assert.equal(retryMs('120, 120', 0), 120_000);
+  assert.equal(retryMs('30, 600', 0), 600_000);
+  assert.equal(retryMs('Thu, 01 Jan 1970 00:02:00 GMT', 0), 120_000);
+  assert.equal(retryMs('Thu, 01 Jan 1970 00:02:00 GMT, Thu, 01 Jan 1970 00:03:00 GMT', 0), 180_000);
+  assert.equal(retryMs('60, Thursday, 01-Jan-70 00:02:00 GMT', 0), 120_000);
+  assert.equal(retryMs('soon, soon', 0), RETRY_MS);
 });
 
 test('a refusal is a refusal, and signed out is not one', () => {

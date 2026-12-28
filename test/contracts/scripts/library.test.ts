@@ -13,12 +13,21 @@ import { scratch } from '../../driver/real.ts';
 function contract(side: string, make: (t: TestContext) => Library) {
   test(`${side} library: lists the learned scripts with their About.md, and loads one to run`, async (t) => {
     const library = make(t);
-    const { scripts } = await library.list();
+    const { scripts } = await library.list(null);
     assert.deepEqual(scripts, [{ name: 'bare', about: null }, { name: 'told', about: 'Does: tells.\n' }]);
-    const loaded = await library.load('told');
+    const loaded = await library.load('told', 'home');
     assert.ok('run' in loaded);
     assert.equal(await loaded.run({ word: 'yes' }), 'yes');
-    assert.ok('missing' in await library.load('none'));
+    assert.ok('missing' in await library.load('none', 'home'));
+  });
+  test(`${side} library: a profile with a folder of its own sees that one only, and the others never see it`, async (t) => {
+    const library = make(t);
+    const own = await library.list('apart');
+    assert.deepEqual(own.scripts.map(({ name }) => name), ['mine']);
+    assert.notEqual(own.folder, (await library.list('home')).folder);
+    assert.ok('run' in await library.load('mine', 'apart'));
+    assert.ok('missing' in await library.load('told', 'apart'));
+    assert.ok('missing' in await library.load('mine', 'home'));
   });
 }
 
@@ -26,6 +35,8 @@ contract('simulated', () => {
   const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, now: 0 });
   computer.scripts.set('told', { about: 'Does: tells.\n', run: ({ word }) => word });
   computer.scripts.set('bare', { about: null, run: () => {} });
+  computer.config = { profiles: { apart: { scripts: '/made-up/apart' } } };
+  computer.scriptFolders.set('/made-up/apart', new Map([['mine', { about: null, run: () => {} }]]));
   return simulatedLibrary(computer, 1);
 });
 
@@ -36,6 +47,11 @@ function real(home: string) {
     writeFileSync(join(folder, 'script.mjs'), 'export default ({ word }) => word;\n');
     if (about) writeFileSync(join(folder, 'About.md'), about);
   }
+  const apart = join(home, 'apart');
+  mkdirSync(join(apart, 'mine'), { recursive: true });
+  writeFileSync(join(apart, 'mine', 'script.mjs'), 'export default () => {};\n');
+  mkdirSync(join(home, 'config'), { recursive: true });
+  writeFileSync(join(home, 'config', 'config.json'), JSON.stringify({ profiles: { apart: { scripts: apart } } }));
   return diskLibrary(home);
 }
 contract('real', (t) => real(scratch(t)));
@@ -44,12 +60,12 @@ test('real library: a script that does not load is told, not thrown', async (t) 
   const home = scratch(t);
   mkdirSync(join(home, 'data', 'scripts', 'broken'), { recursive: true });
   writeFileSync(join(home, 'data', 'scripts', 'broken', 'script.mjs'), 'export default (');
-  assert.ok('broken' in await diskLibrary(home).load('broken'));
+  assert.ok('broken' in await diskLibrary(home).load('broken', 'home'));
 });
 
 test('real library: a configuration that is not JSON is named with its path', async (t) => {
   const home = scratch(t);
   mkdirSync(join(home, 'config'));
   writeFileSync(join(home, 'config', 'config.json'), '{ "scripts": ');
-  await assert.rejects(diskLibrary(home).list(), { message: /config\/config\.json is not valid JSON/ });
+  await assert.rejects(diskLibrary(home).list(null), { message: /config\/config\.json is not valid JSON/ });
 });

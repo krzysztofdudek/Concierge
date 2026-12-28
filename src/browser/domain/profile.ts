@@ -5,6 +5,12 @@ export function keepsWindow(config: unknown, name: string): boolean {
   return (config as { profiles?: Record<string, { window?: boolean }> } | null)?.profiles?.[name]?.window === true;
 }
 
+/** `"language"` of `config.json`; null leaves the browser the language of the computer. */
+export function languageOf(config: unknown): string | null {
+  const language = (config as { language?: unknown } | null)?.language;
+  return typeof language === 'string' && language ? language : null;
+}
+
 /** `concierge.json` in a profile: the browser that was started for it. No address yet means its start was cut. */
 export type BrowserState = { pid: number; window: boolean; ws: string | null };
 
