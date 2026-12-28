@@ -1,0 +1,83 @@
+import type { Owner } from '../domain/profile.ts';
+
+export type Heard = {
+  id: number;
+  method: string;
+  address: string;
+  /** Pictures, style sheets, fonts and scripts are dull: they are no material. */
+  dull: boolean;
+  /** The tab, or a window it opened, goes to another address. */
+  navigation: boolean;
+  /** The address that was asked before any redirect. */
+  first: string;
+  /** The origin of the page that asked; null for a worker. */
+  site: string | null;
+  /** Names only, at once. `headers` also gives their values, which live only in memory. */
+  headerNames(): string[];
+  headers(): Promise<Record<string, string>>;
+  body(): string | null;
+};
+
+export type Answered = Heard & { status: number; type: string; challenge: string | null; text(): Promise<string> };
+
+export type Listener = { asked?(request: Heard): void; answered?(answer: Answered): void };
+
+export type Link = { text: string; address: string; download: boolean };
+
+export type Ask = { address: string; method: string; headers: Record<string, string>; body?: string; credentials: 'include' | 'same-origin'; mode?: 'same-origin'; redirect?: 'error' };
+
+export type Answer = { status: number; address: string; headers: Record<string, string>; text: string };
+
+export type Came<T> = ({ came: true } & T) | { came: false; why: string };
+
+export type Hold = { arm(): void; held(): Heard[]; stop(): Promise<void> };
+
+/** A tab of a command, with the windows that it opens. */
+export type Tab = {
+  listen(listener: Listener): () => void;
+  open(address: string): Promise<Came<object>>;
+  /** Loaded, and nothing asked for a moment; some pages never stop, so there is a limit. */
+  settled(): Promise<void>;
+  address(): string;
+  title(): Promise<string>;
+  text(): Promise<{ text: string; missing: string[] }>;
+  html(): Promise<string>;
+  picture(): Promise<Uint8Array>;
+  asksPassword(): Promise<boolean>;
+  links(): Promise<Link[]>;
+  file(address: string): Promise<Came<{ status: number; address: string; challenge: string | null; body: Uint8Array }>>;
+  /** False when nothing that shows the text could be clicked. */
+  click(text: string): Promise<boolean>;
+  /** Scrolls one screen down; false at the end. */
+  scroll(): Promise<boolean>;
+  scrollToTop(): Promise<void>;
+  ask(ask: Ask): Promise<Came<Answer>>;
+  /** Once armed, whatever is not `allowed` stays in the browser. */
+  holdBack(allowed: (method: string, address: string) => boolean): Promise<Hold>;
+  /** The page as a script of the person gets it. */
+  scriptPage(): unknown;
+  close(): Promise<void>;
+};
+
+/** A running browser, as far as one command holds on to it. */
+export type Session = {
+  window: boolean;
+  /** One with an owner is written down, with the windows it opens. One without is the person's. */
+  tab(owner?: Owner): Promise<Tab>;
+  tabCount(): number;
+  /** Closes what it brought back from its last session. */
+  closeRestored(): Promise<void>;
+  /** Closes the tabs whose owner is gone, and no other. */
+  closeAbandoned(lives: (owner: Owner) => Promise<boolean>): Promise<void>;
+  /** Until the person has closed the window, or the browser is gone. */
+  closed(): Promise<void>;
+  leave(): Promise<void>;
+};
+
+export type Browser = {
+  running(profile: string): Promise<Session | null | { silent: number }>;
+  /** Ends one that is written down but has no address, fetches Chromium when there is none, and starts one. */
+  start(profile: string, window: boolean, note: (line: string) => void): Promise<boolean>;
+  /** False when none was written down. */
+  end(profile: string): Promise<boolean>;
+};

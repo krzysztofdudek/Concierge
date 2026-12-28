@@ -1,0 +1,4 @@
+{
+  "scripts": "~/concierge-scripts",
+  "profiles": { "home": { "window": true } }
+}

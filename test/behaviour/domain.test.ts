@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { judge, refusalOf } from '../../src/browser/domain/answer.ts';
+import { namesFolder } from '../../src/browser/domain/profile.ts';
+import { parseAbout } from '../../src/scripts/domain/about.ts';
+import { safeHtml, safeText, safeUrl } from '../../src/shared/domain/secrets.ts';
+import { isSignInUrl } from '../../src/shared/domain/signin.ts';
+
+test('tells a sign-in page from another', () => {
+  for (const url of ['https://a.example/login', 'https://a.example/users/sign_in?next=1', 'https://a.example/adfs/ls', 'https://accounts.google.com/v3/x', 'https://a.example/oauth2/v2.0/authorize?x=1', 'https://a.example/login.php']) {
+    assert.equal(isSignInUrl(url), true, url);
+  }
+  for (const url of ['https://a.example/', 'https://a.example/blog/logins-explained', 'https://a.example/?next=/login', 'about:blank']) {
+    assert.equal(isSignInUrl(url), false, url);
+  }
+});
+
+test('a refusal is a refusal, and signed out is not one', () => {
+  const page = 'https://a.example/x';
+  for (const status of [401, 403, 429]) assert.equal(judge(page, page, status)?.refused, 'refused');
+  const moved = judge(page, 'https://a.example/login?t=abc', 200);
+  assert.equal(moved?.refused, 'signed-out');
+  assert.doesNotMatch(moved?.why ?? '', /abc/);
+  assert.equal(judge('https://a.example/login', 'https://a.example/login', 401)?.refused, 'signed-out');
+  assert.equal(refusalOf(200, null, 'https://a.example/captcha/1'), 'a captcha');
+  assert.equal(refusalOf(404, null, 'https://a.example/'), null);
+  assert.equal(judge('https://a.example/login', 'https://a.example/login', 200), null);
+});
+
+test('secrets do not get into what is printed', () => {
+  assert.equal(safeUrl('https://u:p@a.example/login?ticket=abc#x'), 'https://a.example/login');
+  assert.equal(safeUrl('https://a.example/api?page=2&access_token=abc'), 'https://a.example/api?page=2&access_token=REDACTED');
+  assert.doesNotMatch(safeText('at https://a.example/x?sig=zzz123, Bearer abcdefgh12345 {"csrfToken":"q1w2e3"}'), /zzz123|abcdefgh|q1w2e3/);
+  assert.doesNotMatch(safeHtml('<input type="hidden" value="s3cr3t"><script>var t="s3cr3t"</script>'), /s3cr3t/);
+  assert.doesNotMatch(safeHtml('<button onclick="send({&quot;password&quot;:&quot;s3cr3t&quot;})">Go</button>'), /s3cr3t/);
+});
+
+test('a secret in JSON goes whole, by its name, also in an escaped address', () => {
+  for (const json of ['{"token":{"value":"abc"}}', '{"tokens":["abc"]}', '{"a":{"sessionKey":"abc"}}', '[{"signature":"abc"}]', '{"next":"https:\\/\\/a.example\\/x?ticket=abc"}', '{"SAMLResponse":"abc"}']) {
+    assert.doesNotMatch(safeText(json), /abc/, json);
+  }
+});
+
+test('ordinary words stay as they are', () => {
+  for (const text of ['https://a.example/books?author=bob', 'Secretary: Jane', 'https://a.example/x?a=1&amp;b=2', 'Enter your password here. Basic information follows.', '{"author":"bob","keyboard":"qwerty"}']) {
+    assert.equal(safeText(text), text);
+  }
+});
+
+test('a process is known by its whole profile folder', () => {
+  assert.equal(namesFolder('chrome --user-data-dir=/p/a --headless', '/p/a'), true);
+  assert.equal(namesFolder('chrome --user-data-dir=/p/a', '/p/a'), true);
+  assert.equal(namesFolder('chrome --user-data-dir=/p/a-b --headless', '/p/a'), false);
+});
+
+test('a script is described by its About.md', () => {
+  assert.deepEqual(parseAbout('# Title\n\n**Does:** saves quotes.\n\n**Page:** https://a.example/s, a site.\n'), { does: 'saves quotes.', page: 'https://a.example/s, a site.' });
+  assert.deepEqual(parseAbout('# Title\nReads https://a.example/s daily.\n'), { does: 'Reads https://a.example/s daily.', page: 'https://a.example/s' });
+});

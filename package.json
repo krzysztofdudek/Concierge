@@ -1,0 +1,26 @@
+{
+  "name": "concierge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A signed-in browser as a window on the world, so that an agent does things on pages that have no API.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "concierge": "bin/concierge.mjs"
+  },
+  "scripts": {
+    "test": "node test/tools/run.mjs",
+    "test:all": "node test/tools/run.mjs --all",
+    "check": "tsc --noEmit && lawcheck check"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "playwright-core": "^1.63.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
+  }
+}

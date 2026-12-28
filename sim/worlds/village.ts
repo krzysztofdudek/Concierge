@@ -1,0 +1,67 @@
+// The tool library of an invented village. Every name, account and secret here is made up.
+import type { Sends, Site } from '../ports/browser/site.ts';
+
+const TOOL_KEY = { 'x-tool-key': 'made-by-the-page' };
+const tools = (page: number): Sends => ({ method: 'GET', path: `/api/tools?page=${page}`, headers: TOOL_KEY });
+const search: Sends = { method: 'POST', path: '/api/search', headers: { 'x-search-key': 'made-by-the-page' }, body: { q: 'ladder', password: 'search-secret-58' } };
+
+const token = 'tool-token-5512';
+const cookie = { name: 'member', value: 'session-cookie-7731' };
+const ticket = 'ticket-9304';
+
+const site: Site = {
+  account: { email: 'ada@hollowmere.example', password: 'hollow-oak-7' },
+  cookie,
+  ticket,
+  signInPath: '/sign-in',
+  routes: {
+    '/': { page: { title: 'Hollowmere Tool Library', elements: [
+      { text: 'Welcome to the Hollowmere Tool Library' },
+      { text: 'password: borrow-a-saw ?ticket=abc' },
+      { greets: { member: 'You are known here', stranger: 'You are a stranger here' } },
+      { link: 'Tools', to: '/tools' }, { link: 'Search', to: '/search' }, { link: 'Files', to: '/files' },
+      { frame: '/hours', shown: true }, { frame: '/staff-note', shown: false },
+    ] } },
+    '/hours': { page: { title: 'Hours', elements: [{ text: 'Open on Tuesdays' }] } },
+    '/staff-note': { page: { title: 'Note', elements: [{ text: 'The key is under the pot' }] } },
+    '/sign-in': { page: { title: 'Sign in', elements: [{ password: '/sign-in' }] } },
+    '/loans': { signedInOnly: true, page: { title: 'Your loans', elements: [{ text: 'A ladder, until Friday' }] } },
+    '/members': { page: { title: 'Members', elements: [{ text: 'Members only' }, { password: '/sign-in' }] } },
+    '/tools': { page: { title: 'Tools', elements: [{ text: 'All tools' }], loads: [tools(1)], worker: [{ method: 'GET', path: '/api/hours' }], onScroll: [tools(2)] } },
+    '/search': { page: { title: 'Search', elements: [
+      { hidden: 'csrf_token', value: 'csrf-secret-2290' }, { button: 'Search', sends: search }, { link: 'Closed shelf', to: '/refused' },
+    ] } },
+    '/tool/ladder': { page: { title: 'Ladder', elements: [{ text: 'A long ladder' }, { button: 'Delete', sends: { method: 'POST', path: '/api/delete' } }] } },
+    '/files': { page: { title: 'Files', elements: [
+      { link: 'Catalogue', to: '/files/catalogue.csv' }, { link: 'Old catalogue', to: '/old/catalogue.csv' },
+      { link: 'Members', to: '/files/members.csv' }, { link: 'Lost leaflet', to: '/files/gone.pdf' }, { link: 'Rules', to: '/rules', download: true },
+    ] } },
+    '/files/catalogue.csv': { file: 'tool,count\nladder,2\n', type: 'text/csv' },
+    '/old/catalogue.csv': { file: 'tool,count\nladder,1\n', type: 'text/csv' },
+    '/files/members.csv': { file: 'name\nAda\n', type: 'text/csv', signedInOnly: true },
+    '/rules': { file: 'Bring it back clean.\n', type: 'text/plain' },
+    '/api/tools': { api: { tools: ['ladder'], more: false, token: { value: token } }, needs: TOOL_KEY },
+    '/api/hours': { api: { day: 'Tuesday' } },
+    '/api/search': { api: {}, echo: true },
+    '/api/delete': { api: { deleted: true }, changes: true },
+    '/api/busy': { status: 429 },
+    '/api/locked': { status: 403 },
+    '/refused': { status: 403 },
+    '/unauthorised': { status: 401 },
+    '/slow-down': { status: 429 },
+    '/captcha': { redirect: '/captcha/check' },
+    '/captcha/check': { page: { title: 'Are you a person?', elements: [{ text: 'Pick every saw' }] } },
+    '/busy': { page: { title: 'Busy', elements: [{ text: 'One moment' }], loads: [{ method: 'GET', path: '/api/busy' }] } },
+    '/shrug': { page: { title: 'Shrug', elements: [{ text: 'Never mind' }], loads: [{ method: 'GET', path: '/api/locked' }] } },
+  },
+};
+
+export const village = {
+  name: 'hollowmere',
+  site,
+  /** The made-up addresses of the site and of another site, in memory. */
+  origin: 'http://tools.hollowmere.example',
+  elsewhere: 'http://partner.example',
+  /** What must never be printed or saved. */
+  secrets: [token, cookie.value, ticket, 'search-secret-58', 'csrf-secret-2290', site.account.password],
+};

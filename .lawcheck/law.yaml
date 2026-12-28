@@ -1,0 +1,141 @@
+lawcheck: 0.2.0
+
+# A file with no type here stands in no known place, so it is an error (untyped-file).
+required: ["src/**", "sim/**", "test/**", "bin/**"]
+
+rules:
+  nothing-from-outside:
+    why: A ring that reaches a file, the network or a package cannot run in a simulator, so its behaviour can only be tested slowly.
+  time-and-chance-through-ports:
+    why: A hidden clock, timer or random number makes a test wait or pass once and fail the next time.
+  refusals-are-returned:
+    why: When a refusal is a value, every exception in a run is a fault, and a program can judge a run without a list of exceptions.
+  faults-reach-the-door:
+    why: A fault that somebody swallows looks like an answer; a damaged file read as an empty one is then written over.
+  port-has-two-sides:
+    why: One suite run on the real and the simulated side is the only proof that the simulator behaves like the world outside.
+  app-does-not-know-the-simulator:
+    why: Code that asks whether it is simulated runs one way in tests and another way for people.
+  tests-never-wait:
+    why: A wait is too long on a fast machine and too short on a busy one; wait for an event, move the clock or hold the operation.
+  tests-start-nothing:
+    why: Starting programs and browsers is the biggest cost of a slow suite; a behaviour test runs in one process.
+  invented-only:
+    why: A world with a real address or a real person in it can write to the one and leak the other.
+  areas-apart:
+    why: pages and scripts that reach into each other, or a browser that reaches into them, can no longer be changed one at a time.
+  safe-made-in-one-place:
+    why: Without it a token could be printed by a line that looks harmless.
+  playwright-in-the-browser-adapter:
+    why: Every other file that imports the browser's package needs the real thing to run and speaks its language instead of the product's.
+
+types:
+  # What ships. A new area is a new folder under src/ and needs no change here.
+  domain:
+    about: What the product knows and decides. Pure.
+    paths: ["src/*/domain/**"]
+    rules: [nothing-from-outside, time-and-chance-through-ports, refusals-are-returned, faults-reach-the-door, app-does-not-know-the-simulator, areas-apart, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain]
+  port:
+    about: What a use case needs from outside, as a type. One port per file.
+    paths: ["src/*/ports/*.ts"]
+    rules: [nothing-from-outside, time-and-chance-through-ports, port-has-two-sides, app-does-not-know-the-simulator, areas-apart, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port]
+  use-case:
+    about: One thing a person or an agent can do. Takes its ports as arguments and returns a result or a named refusal.
+    paths: ["src/*/use-cases/**"]
+    rules: [nothing-from-outside, time-and-chance-through-ports, refusals-are-returned, faults-reach-the-door, app-does-not-know-the-simulator, areas-apart, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port, use-case]
+  adapter:
+    about: The real side of the port its folder is named after.
+    paths: ["src/*/adapters/**", "!src/*/adapters/clock/**"]
+    rules: [port-has-two-sides, time-and-chance-through-ports, faults-reach-the-door, app-does-not-know-the-simulator, areas-apart, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port, adapter]
+  adapter-of-time-and-chance:
+    about: The only code that asks the machine for the time.
+    paths: ["src/*/adapters/clock/**"]
+    rules: [port-has-two-sides, app-does-not-know-the-simulator, areas-apart, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port]
+  composition:
+    about: Puts the application together from ports it is given. The program and the simulator share it.
+    paths: ["src/app.ts"]
+    rules: [nothing-from-outside, time-and-chance-through-ports, faults-reach-the-door, app-does-not-know-the-simulator, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port, use-case]
+  door:
+    about: Reads the command line and prints. The simulator uses the same door.
+    paths: ["src/doors/**"]
+    rules: [time-and-chance-through-ports, app-does-not-know-the-simulator, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, composition, door]
+  program:
+    about: The program that ships. The only place that hands real adapters to the composition.
+    paths: ["src/main.ts"]
+    rules: [time-and-chance-through-ports, app-does-not-know-the-simulator, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [composition, door, adapter, adapter-of-time-and-chance]
+  launcher:
+    about: The command a person types, which only starts the program.
+    paths: ["bin/**"]
+    rules: [safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [program]
+
+  # The simulator. Nothing above may use it.
+  simulated-side:
+    about: The simulated side of a port, at sim/ports/<area>/<port>.ts, and what it reads a world with.
+    paths: ["sim/ports/**"]
+    rules: [nothing-from-outside, time-and-chance-through-ports, invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port, simulated-side, pace]
+  world:
+    about: A website and its people as data, invented from end to end.
+    paths: ["sim/worlds/**"]
+    rules: [nothing-from-outside, time-and-chance-through-ports, invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [simulator, simulated-side]
+  web-server:
+    about: Shows a world as a small web server on this computer, for a real browser.
+    paths: ["sim/server/**"]
+    rules: [time-and-chance-through-ports, invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [world, simulated-side, pace, web-server]
+  pace:
+    about: How long an operation takes. The only file of the simulator with a timer.
+    paths: ["sim/pace.ts"]
+    rules: [nothing-from-outside, playwright-in-the-browser-adapter]
+    may_use: []
+  simulator-program:
+    about: Starts a world for a person or for an agent that explores.
+    paths: ["sim/main.ts"]
+    rules: [invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [door, simulator, world, web-server, pace]
+  simulator:
+    about: Opens a world, moves it, writes its journal and holds it to its invariants.
+    paths: ["sim/*.ts", "!sim/{pace,main}.ts"]
+    rules: [nothing-from-outside, time-and-chance-through-ports, invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port, composition, door, simulated-side, pace, simulator]
+
+  # The tests.
+  behaviour-test:
+    about: The application in a world, in this process, with nothing real.
+    paths: ["test/behaviour/**/*.test.ts"]
+    rules: [tests-never-wait, tests-start-nothing, invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, simulator, world, saved-world]
+  contract:
+    about: What a port promises, as one suite that runs on its simulated side and, when asked, on its real side.
+    paths: ["test/contracts/*/*.test.ts"]
+    rules: [port-has-two-sides, tests-never-wait, invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [domain, port, simulated-side, pace, adapter, adapter-of-time-and-chance, driver, world, web-server, saved-world]
+  whole-test:
+    about: A few runs of the shipped program, from outside.
+    paths: ["test/smoke/**/*.test.ts"]
+    rules: [tests-never-wait, invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [whole-test, driver, world, web-server]
+  driver:
+    about: Drives the shipped program from outside. The one place of the tests that may look again and again for what nobody announces.
+    paths: ["test/driver/**"]
+    rules: [invented-only, safe-made-in-one-place, playwright-in-the-browser-adapter]
+    may_use: [driver]
+  saved-world:
+    about: What a released version saved. Never edited afterwards.
+    paths: ["test/saved-worlds/**"]
+    rules: [invented-only]
+  test-tool:
+    about: Runs the tests and holds their one deadline.
+    paths: ["test/tools/**"]
+    rules: [playwright-in-the-browser-adapter]
+    may_use: [test-tool]

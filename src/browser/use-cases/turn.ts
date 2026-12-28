@@ -1,0 +1,66 @@
+import { refuse, type Refusal } from '../../shared/domain/refusal.ts';
+import { safe, type Safe } from '../../shared/domain/secrets.ts';
+import type { Clock } from '../../shared/ports/clock.ts';
+import type { Place, Queue, Waiting } from '../ports/queue.ts';
+
+export const describe = (one: Waiting): Safe => safe`${one.what} (process ${one.pid}) since ${new Date(one.since).toTimeString().slice(0, 8)}`;
+
+export type Turn = {
+  /** Set while a script has a tab open. */
+  tabs: boolean;
+  /** Lets a waiting command in, and takes the turn again after it. */
+  yield(): Promise<void>;
+  /** For what would pull the browser from under a script that waits between two of its steps, with its tabs open. */
+  letTabsFinish(): Promise<void>;
+  tabsWait(): Promise<boolean>;
+  release(): Promise<void>;
+};
+
+export type Turns = { queue: Queue; clock: Clock; say(line: Safe): void };
+
+export async function takeTurn({ queue, clock, say }: Turns, profile: string, what: string, waitMs: number): Promise<Turn | Refusal> {
+  let place: Place | null = null;
+  let said = '';
+
+  async function join(tabs: boolean, until: number): Promise<Refusal | null> {
+    const mine = await queue.join(profile, what, tabs);
+    place = mine;
+    let ahead: Waiting | null = null;
+    const got = await clock.wait(async () => {
+      const state = await mine.state();
+      ahead = state.ahead;
+      if (state.first && !state.held && await mine.hold()) return true;
+      const now = ahead ? safe`waits for the browser: ${describe(ahead)} has it` : safe``;
+      if (now && now !== said) { say(now); said = now; }
+      return false;
+    }, until);
+    if (got) return null;
+    await mine.leave();
+    place = null;
+    return refuse('busy', safe`the browser is busy: ${ahead ? describe(ahead) : 'another command'} has it`);
+  }
+
+  const busy = await join(false, clock.now() + waitMs);
+  if (busy) return busy;
+
+  const turn: Turn = {
+    tabs: false,
+    async yield() {
+      if (!place || !(await place.others()).length) return;
+      await place.leave();
+      await join(turn.tabs, Number.POSITIVE_INFINITY);
+    },
+    async tabsWait() {
+      return !!place && (await place.others()).some((one) => one.tabs);
+    },
+    async letTabsFinish() {
+      while (await turn.tabsWait()) await turn.yield();
+    },
+    async release() {
+      const held = place;
+      place = null;
+      await held?.leave();
+    },
+  };
+  return turn;
+}

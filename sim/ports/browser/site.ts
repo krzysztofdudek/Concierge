@@ -1,0 +1,81 @@
+// A website as data, and what it answers. The simulated browser asks it in memory, the small web server for a real one.
+
+export type Sends = { method: string; path: string; headers?: Record<string, string>; body?: unknown };
+
+export type Element =
+  | { text: string }
+  | { link: string; to: string; download?: boolean }
+  | { button: string; sends: Sends }
+  | { password: string }
+  | { hidden: string; value: string }
+  | { frame: string; shown: boolean }
+  | { greets: { member: string; stranger: string } };
+
+export type Page = { title: string; elements: Element[]; loads?: Sends[]; worker?: Sends[]; onScroll?: Sends[] };
+
+export type Route =
+  | { page: Page; signedInOnly?: boolean }
+  | { file: string; type: string; signedInOnly?: boolean }
+  /** An answer in JSON. `needs` are headers that only the site's own page sends; `changes` marks what is no reading. */
+  | { api: unknown; needs?: Record<string, string>; echo?: boolean; changes?: boolean }
+  | { status: number }
+  | { redirect: string };
+
+export type Site = {
+  account: { email: string; password: string };
+  cookie: { name: string; value: string };
+  /** Stands in the address of the sign-in page that the site sends a stranger to. */
+  ticket: string;
+  signInPath: string;
+  routes: Record<string, Route>;
+};
+
+export type Request = { method: string; path: string; headers: Record<string, string>; body?: string };
+export type Response = { status: number; headers: Record<string, string>; type: string; body: string; page?: Page; member: boolean };
+
+const respond = (status: number, type: string, body: string, headers: Record<string, string> = {}, member = false): Response =>
+  ({ status, type, body, headers: { 'content-type': type, ...headers }, member });
+
+export function answer(site: Site, { method, path, headers, body }: Request): Response {
+  const [name = '/'] = path.split('?');
+  const member = (headers.cookie ?? '').includes(`${site.cookie.name}=${site.cookie.value}`);
+  if (name === site.signInPath && method === 'POST') {
+    const form = new URLSearchParams(body);
+    return form.get('email') === site.account.email && form.get('password') === site.account.password
+      ? respond(302, 'text/plain', '', { location: '/', 'set-cookie': `${site.cookie.name}=${site.cookie.value}; Path=/; HttpOnly` })
+      : respond(302, 'text/plain', '', { location: site.signInPath });
+  }
+  const route = site.routes[name];
+  if (!route) return respond(404, 'text/plain', 'there is no such page');
+  if ('status' in route) return respond(route.status, 'text/plain', `answered ${route.status}`);
+  if ('redirect' in route) return respond(302, 'text/plain', '', { location: route.redirect });
+  if ('signedInOnly' in route && route.signedInOnly && !member) return respond(302, 'text/plain', '', { location: `${site.signInPath}?ticket=${site.ticket}` });
+  if ('page' in route) return { ...respond(200, 'text/html', render(route.page, member), {}, member), page: route.page };
+  if ('file' in route) return respond(200, route.type, route.file, {}, member);
+  if (Object.entries(route.needs ?? {}).some(([header, value]) => headers[header] !== value)) return respond(400, 'text/plain', 'the page sends more than that');
+  return respond(200, 'application/json', JSON.stringify(route.echo ? { asked: body ?? '' } : route.api), {}, member);
+}
+
+const fetchOf = ({ method, path, headers, body }: Sends) =>
+  `fetch(${JSON.stringify(path)}, ${JSON.stringify({ method, headers, body: body === undefined ? undefined : JSON.stringify(body) })})`;
+
+/** The script of the worker of a page. */
+export const workerOf = (page: Page): string => (page.worker ?? []).map(fetchOf).join(';\n');
+
+export function render(page: Page, member: boolean, path = ''): string {
+  const one = (element: Element): string => {
+    if ('text' in element) return `<p>${element.text}</p>`;
+    if ('link' in element) return `<p><a href="${element.to}"${element.download ? ' download' : ''}>${element.link}</a></p>`;
+    if ('button' in element) return `<button onclick='${fetchOf(element.sends)}'>${element.button}</button>`;
+    if ('password' in element) return `<form method="post" action="${element.password}"><input name="email" id="email"><input type="password" name="password" id="password"><input type="submit" value="Sign in"></form>`;
+    if ('hidden' in element) return `<input type="hidden" name="${element.hidden}" value="${element.value}">`;
+    if ('frame' in element) return `<iframe src="${element.frame}"${element.shown ? '' : ' style="display:none"'}></iframe>`;
+    return `<p>${member ? element.greets.member : element.greets.stranger}</p>`;
+  };
+  const scripts = [
+    ...(page.loads ?? []).map(fetchOf),
+    ...(page.worker ? [`new Worker("/worker.js?of=${encodeURIComponent(path)}")`] : []),
+    ...(page.onScroll ? [`addEventListener("scroll", () => { ${page.onScroll.map(fetchOf).join('; ')} }, { once: true })`] : []),
+  ];
+  return `<!doctype html><title>${page.title}</title><body>${page.elements.map(one).join('\n')}${page.onScroll ? '<div style="height:3000px"></div>' : ''}<script>${scripts.join(';\n')}</script></body>`;
+}

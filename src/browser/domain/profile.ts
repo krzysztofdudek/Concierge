@@ -1,0 +1,23 @@
+export const isProfileName = (name: string): boolean => /^[a-z0-9][a-z0-9-]*$/.test(name);
+
+/** `config/config.json`, as far as the profiles go. */
+export function keepsWindow(config: unknown, name: string): boolean {
+  return (config as { profiles?: Record<string, { window?: boolean }> } | null)?.profiles?.[name]?.window === true;
+}
+
+/** `concierge.json` in a profile: the browser that was started for it. No address yet means its start was cut. */
+export type BrowserState = { pid: number; window: boolean; ws: string | null };
+
+/** The command a tab belongs to: its process, told apart from a later one of the same number. */
+export type Owner = { pid: number; start?: string | null };
+
+/** A place in the queue, as it is written down. */
+export type Ticket = { pid: number; start?: string | null; what: string; since: number; tabs?: boolean };
+
+export function namesFolder(command: string, folder: string): boolean {
+  const flag = `--user-data-dir=${folder}`;
+  for (let at = command.indexOf(flag); at >= 0; at = command.indexOf(flag, at + 1)) {
+    if (/^(\s|$)/.test(command.slice(at + flag.length))) return true;
+  }
+  return false;
+}

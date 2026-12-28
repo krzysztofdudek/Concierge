@@ -1,0 +1,41 @@
+// The made-up website as a small web server on this computer, for a real browser.
+import { createServer, type Server } from 'node:http';
+import { answer, workerOf, render } from '../ports/browser/site.ts';
+import type { village } from '../worlds/village.ts';
+
+export type Hit = { method: string; path: string; headers: Record<string, string>; body: string };
+
+const listen = (server: Server) => new Promise<string>((done) => server.listen(0, '127.0.0.1', () => {
+  done(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
+}));
+
+export async function serve({ site }: Pick<typeof village, 'site'>, { slow = async () => {} }: { slow?: () => Promise<void> } = {}) {
+  const hits: Hit[] = [];
+  const elsewhereHits: Hit[] = [];
+  const read = (seen: Hit[], reply: (hit: Hit) => { status: number; headers: Record<string, string>; body: string }) =>
+    createServer((request, response) => {
+      let body = '';
+      request.on('data', (part) => { body += part; });
+      request.on('end', async () => {
+        await slow();
+        const hit = { method: request.method ?? 'GET', path: request.url ?? '/', headers: request.headers as Record<string, string>, body };
+        seen.push(hit);
+        const out = reply(hit);
+        response.writeHead(out.status, { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', ...out.headers });
+        response.end(out.body);
+      });
+    });
+  const main = read(hits, (hit) => {
+    const url = new URL(hit.path, 'http://localhost');
+    if (url.pathname === '/worker.js') {
+      const of = site.routes[url.searchParams.get('of') ?? ''];
+      return { status: 200, headers: { 'content-type': 'text/javascript' }, body: of && 'page' in of ? workerOf(of.page) : '' };
+    }
+    const out = answer(site, hit);
+    return { ...out, body: out.page ? render(out.page, out.member, url.pathname) : out.body };
+  });
+  const other = read(elsewhereHits, () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }));
+  const [origin, elsewhere] = [await listen(main), await listen(other)];
+  const close = (server: Server) => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); });
+  return { origin, elsewhere, hits, elsewhereHits, async close() { await close(main); await close(other); } };
+}

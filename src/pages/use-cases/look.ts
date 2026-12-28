@@ -1,0 +1,89 @@
+import { fault } from '../../shared/domain/fault.ts';
+import { openPage, watch } from '../../browser/use-cases/watch.ts';
+import { refusalOf, refused } from '../../browser/domain/answer.ts';
+import type { Tab } from '../../browser/ports/browser.ts';
+import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
+import { fileName } from '../../shared/domain/names.ts';
+import { done, failed, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { asItIs, safe, safeHtml, safeJson, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
+import { isSignInUrl } from '../../shared/domain/signin.ts';
+import type { ResultFolder, Results } from '../../shared/ports/results.ts';
+import { click, heldRefusal, holdOf, scrollThrough } from './page.ts';
+
+export type Look = { html?: boolean; picture?: boolean; files?: boolean; click?: string[]; reads?: string[]; out?: string; wait?: number };
+
+const FILE = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|tsv|zip|tar|tgz|gz|7z|json|xml|ya?ml|txt|md|ics|eml|msg|pem|p7s|asc|png|jpe?g|gif|webp|svg|mp[34])$/i;
+
+async function saveFiles(tab: Tab, folder: ResultFolder, got: string[], missing: Safe[]): Promise<Refusal | null> {
+  const links = new Map((await tab.links()).filter((link) => link.download || FILE.test(new URL(link.address).pathname)).map((link) => [link.address, link]));
+  const taken = new Set(['page.txt', 'page.html', 'page.png', 'files.json', 'result.json']);
+  const list = [];
+  for (const { text, address } of links.values()) {
+    const response = await tab.file(address);
+    if (!response.came) { missing.push(safe`${address}: ${response.why}`); continue; }
+    if (isSignInUrl(response.address) && !isSignInUrl(address)) return refuse('signed-out', safe`signed out: ${address} leads to the sign-in page ${response.address}`);
+    const refusal = refusalOf(response.status, response.challenge, response.address);
+    if (refusal) return refused(refusal, address);
+    if (response.status >= 300) { missing.push(safe`${address}: answered ${response.status}`); continue; }
+    const file = fileName(address, taken);
+    got.push(await folder.write(file, asItIs(response.body)));
+    list.push({ text, address: safeUrl(address), file });
+  }
+  got.push(await folder.write('files.json', safeJson(list)));
+  return null;
+}
+
+export async function look(command: Command & { results: Results }, name: string, address: string, options: Look): Promise<Outcome> {
+  const unknown = await known(command, name);
+  if (unknown) return failed(unknown);
+  const { click: clicks = [], reads = [] } = options;
+  const folder = await command.results.folder(`look ${new URL(address).hostname}`, options.out);
+  const got: string[] = [];
+  const missing: Safe[] = [];
+  const asked = { command: 'look', profile: name, url: safeUrl(address), click: clicks, reads };
+  const leave = () => folder.write('result.json', safeJson({ asked, got, missing }));
+
+  const result = await withTab(command, name, 'look', options.wait, async (tab): Promise<Safe | Refusal> => {
+    const seen = watch(tab);
+    const hold = clicks.length ? await holdOf(tab, reads) : null;
+    try {
+      let stopped = await openPage(tab, address, seen);
+      for (const text of clicks) {
+        if (stopped) break;
+        hold?.arm();
+        const clicked = await click(tab, text);
+        stopped = (hold && heldRefusal(hold)) ?? clicked ?? seen.refusal();
+      }
+      if (stopped) return stopped;
+      if (options.picture) await scrollThrough(tab);
+      const header = safe`# ${await tab.title()}\n# ${tab.address()}\n\n`;
+      const { text, missing: frames } = await tab.text();
+      missing.push(...frames.map((frame) => safe`the text of the frame ${frame}`));
+      const page = asItIs(`${header}${text}\n`);
+      const keep = async (file: string, data: Safe<string> | Safe<Uint8Array>) => got.push(await folder.write(file, data));
+      await keep('page.txt', page);
+      if (options.html) await keep('page.html', safeHtml(await tab.html()));
+      if (options.picture) await keep('page.png', asItIs(await tab.picture()));
+      if (options.files) {
+        const refusal = await saveFiles(tab, folder, got, missing);
+        if (refusal) return refusal;
+      }
+      return seen.refusal() ?? (hold && heldRefusal(hold)) ?? asItIs(`${header}${text}`);
+    } finally {
+      missing.push(...seen.missing);
+      seen.stop();
+      await hold?.stop();
+    }
+  }).catch(async (e: unknown) => {
+    const why = safeText(String((e as Error).message ?? e));
+    missing.unshift(why);
+    await leave();
+    command.say(safe`written: ${folder.path}`);
+    throw fault(why);
+  });
+
+  if (isRefusal(result)) missing.unshift(result.why);
+  await leave();
+  const err = [safe`written: ${folder.path}`];
+  return isRefusal(result) ? failed(result, [], err) : done([result], err);
+}

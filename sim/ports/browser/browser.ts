@@ -1,0 +1,283 @@
+// The simulated browser knows pages, tabs, cookies of the session, requests and clicks, and no more.
+import type { Answered, Ask, Browser, Heard, Listener, Session, Tab } from '../../../src/browser/ports/browser.ts';
+import type { Computer, SimBrowser, SimTab } from '../computer.ts';
+import { answer, render, type Element, type Page, type Response, type Sends } from './site.ts';
+
+type Ran = { address: string; page: Page | null; member: boolean; scrolled: boolean };
+
+export function simulatedBrowser(computer: Computer, pid: number): Browser {
+  const profileOf = (name: string) => computer.profiles.get(name) ?? computer.profiles.set(name, { cookies: new Map(), state: null }).get(name)!;
+  const live = (name: string) => computer.browsers.find((one) => one.alive && one.profile === name);
+  const must = (name: string) => {
+    if (!computer.holds(pid, name)) computer.wrongs.push(`process ${pid} drove the browser of ${name} without its turn`);
+  };
+
+  async function end(name: string) {
+    const profile = profileOf(name);
+    await computer.gate(pid, 'end');
+    if (!profile.state) return false;
+    must(name);
+    for (const one of computer.browsers) if (one.profile === name) one.alive = false;
+    profile.state = null;
+    computer.touch();
+    return true;
+  }
+
+  return {
+    async running(name) {
+      await computer.gate(pid);
+      const profile = profileOf(name);
+      if (!profile.state?.ws) return null;
+      const browser = live(name);
+      if (browser) return session(computer, pid, browser);
+      profile.state = null;
+      return null;
+    },
+    async start(name, window, note) {
+      await end(name);
+      must(name);
+      if (!computer.fetched) { note('fetching Chromium into /made-up/browsers (once)'); computer.fetched = true; }
+      await computer.gate(pid, 'spawn');
+      // One with a window opens with an empty tab of its own.
+      const tabs = window ? [{ owner: 0, address: 'about:blank', signIn: false }] : [];
+      const browser: SimBrowser = { pid: computer.nextPid(), profile: name, window, alive: true, tabs };
+      computer.browsers.push(browser);
+      profileOf(name).state = { pid: browser.pid, window, ws: null };
+      await computer.gate(pid, 'start');
+      profileOf(name).state = { pid: browser.pid, window, ws: `ws://127.0.0.1:1/${browser.pid}` };
+      return true;
+    },
+    end,
+  };
+}
+
+function session(computer: Computer, pid: number, browser: SimBrowser): Session {
+  const restored = [...browser.tabs];
+  const gone = () => !browser.alive || !browser.tabs.length;
+  return {
+    window: browser.window,
+    async tab(owner) {
+      await computer.gate(pid, 'tab');
+      if (!computer.holds(pid, browser.profile)) computer.wrongs.push(`process ${pid} opened a tab of ${browser.profile} without its turn`);
+      if (!browser.alive) throw new Error('the browser is gone');
+      const tab: SimTab = { owner: pid, address: 'about:blank', signIn: false, ...(owner ? { of: owner.pid } : {}) };
+      browser.tabs.push(tab);
+      return tabOf(computer, pid, browser, tab);
+    },
+    tabCount: () => browser.tabs.length,
+    async closeRestored() {
+      await computer.gate(pid);
+      computer.closeTabs(browser, (tab) => restored.includes(tab));
+    },
+    async closeAbandoned(lives) {
+      await computer.gate(pid);
+      const gone = new Set<SimTab>();
+      for (const tab of browser.tabs) if (tab.of !== undefined && !(await lives({ pid: tab.of }))) gone.add(tab);
+      if (gone.size) computer.closeTabs(browser, (tab) => gone.has(tab));
+    },
+    async closed() {
+      for (const tab of browser.tabs) if (tab.owner === pid) tab.signIn = true;
+      while (!gone()) {
+        await computer.changed();
+        await computer.gate(pid);
+      }
+    },
+    async leave() {
+      await computer.gate(pid);
+    },
+  };
+}
+
+function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab): Tab {
+  const listeners = new Set<Listener>();
+  let now: Ran = { address: 'about:blank', page: null, member: false, scrolled: false };
+  let ids = 0;
+  let armed = false;
+  let allows: (method: string, address: string) => boolean = () => true;
+  const held: Heard[] = [];
+
+  const there = async (operation?: string) => {
+    await computer.gate(pid, operation);
+    if (!browser.alive || !browser.tabs.includes(tab)) throw new Error('the browser or its tab is gone');
+  };
+  const originOf = (address: string) => (URL.canParse(address) ? new URL(address).origin : '');
+  const cookies = () => computer.profiles.get(browser.profile)!.cookies;
+  const cookieOf = (address: string) => cookies().get(originOf(address));
+
+  function heard(address: string, sends: Sends, sent: { navigation?: boolean; first?: string; site?: string | null; dull?: boolean; body?: string }): Heard {
+    const headers: Record<string, string> = { accept: '*/*', 'user-agent': 'Simulated', ...sends.headers, ...(cookieOf(address) ? { cookie: cookieOf(address)! } : {}) };
+    return {
+      id: ++ids,
+      method: sends.method,
+      address,
+      dull: sent.dull ?? false,
+      navigation: sent.navigation ?? false,
+      first: sent.first ?? address,
+      site: sent.site === undefined ? originOf(now.address) : sent.site,
+      headerNames: () => Object.keys(headers).filter((name) => name !== 'cookie'),
+      headers: async () => headers,
+      body: () => sent.body ?? null,
+    };
+  }
+
+  /** One request and, unless it is held back, its answer. */
+  async function send(address: string, sends: Sends, sent: Parameters<typeof heard>[2] = {}): Promise<{ request: Heard; response: Response | null }> {
+    const body = sent.body ?? (sends.body === undefined ? undefined : JSON.stringify(sends.body));
+    const request = heard(address, sends, { ...sent, ...(body === undefined ? {} : { body }) });
+    for (const one of listeners) one.asked?.(request);
+    if (armed && !allows(sends.method, address)) { held.push(request); return { request, response: null }; }
+    await there('answer');
+    const url = new URL(address);
+    computer.reached.push({ method: sends.method, address, command: pid });
+    const headers = await request.headers();
+    const response: Response = url.origin === computer.origin
+      ? answer(computer.site, { method: sends.method, path: url.pathname + url.search, headers, ...(body === undefined ? {} : { body }) })
+      : { status: 200, type: 'application/json', body: '{}', headers: { 'content-type': 'application/json' }, member: false };
+    const cookie = response.headers['set-cookie']?.split(';')[0];
+    if (cookie) cookies().set(url.origin, cookie);
+    const answered: Answered = { ...request, status: response.status, type: response.type, challenge: response.headers['cf-mitigated'] ?? null, text: async () => response.body };
+    for (const one of listeners) one.answered?.(answered);
+    return { request, response };
+  }
+
+  const frames = (page: Page, base: string): { address: string; page: Page }[] => page.elements.flatMap((element) => {
+    if (!('frame' in element) || !element.shown) return [];
+    const route = computer.site.routes[element.frame];
+    return route && 'page' in route ? [{ address: new URL(element.frame, base).href, page: route.page }] : [];
+  });
+  const shownPages = () => (now.page ? [{ address: now.address, page: now.page }, ...frames(now.page, now.address)] : []);
+
+  async function load(address: string, sends: Sends) {
+    const full = new URL(sends.path, address).href;
+    await send(full, sends);
+  }
+
+  /** A navigation, followed through its redirects, and then what the page asks for by itself. */
+  async function go(address: string, sends: Sends = { method: 'GET', path: address }): Promise<{ came: true } | { came: false; why: string }> {
+    if (![computer.origin, computer.elsewhere].includes(originOf(address))) return { came: false, why: 'net::ERR_NAME_NOT_RESOLVED' };
+    let at = address;
+    let how = sends;
+    for (let hop = 0; hop < 5; hop++) {
+      const { response } = await send(at, how, { navigation: true, first: address, site: originOf(now.address) });
+      if (!response) return { came: true };
+      const next = response.headers.location;
+      if (next) { at = new URL(next, at).href; how = { method: 'GET', path: at }; continue; }
+      now = { address: at, page: response.page ?? null, member: response.member, scrolled: false };
+      tab.address = at;
+      for (const frame of response.page ? frames(response.page, at) : []) await send(frame.address, { method: 'GET', path: frame.address });
+      for (const one of response.page?.loads ?? []) await load(at, one);
+      for (const one of response.page?.worker ?? []) await send(new URL(one.path, at).href, one, { site: null });
+      return { came: true };
+    }
+    return { came: false, why: 'net::ERR_TOO_MANY_REDIRECTS' };
+  }
+
+  const words = (element: Element, member: boolean): string => {
+    if ('text' in element) return element.text;
+    if ('link' in element) return element.link;
+    if ('button' in element) return element.button;
+    if ('greets' in element) return member ? element.greets.member : element.greets.stranger;
+    return '';
+  };
+  const textOf = () => shownPages().map(({ page }) => page.elements.map((element) => words(element, now.member)).filter(Boolean).join('\n')).join('\n\n');
+
+  async function click(text: string) {
+    await there('click');
+    const found = now.page?.elements.find((element) => ('link' in element || 'button' in element) && words(element, now.member).toLowerCase().includes(text.toLowerCase()));
+    if (!found) return false;
+    if ('link' in found) await go(new URL(found.to, now.address).href);
+    else if ('button' in found) await send(new URL(found.sends.path, now.address).href, found.sends);
+    return true;
+  }
+
+  async function ask({ address, method, headers, body, credentials, mode, redirect }: Ask) {
+    await there('ask');
+    let at = address;
+    for (let hop = 0; hop < 5; hop++) {
+      const cross = originOf(at) !== originOf(now.address);
+      if (cross && mode === 'same-origin') return { came: false as const, why: 'the request may not leave the site' };
+      const sent = credentials === 'include' || !cross ? headers : { ...headers, cookie: '' };
+      const { response } = await send(at, { method, path: at, headers: sent }, body === undefined ? {} : { body });
+      if (!response) return { came: false as const, why: 'held back' };
+      const next = response.headers.location;
+      if (!next) return { came: true as const, status: response.status, address: at, headers: response.headers, text: response.body };
+      if (redirect === 'error') return { came: false as const, why: 'a redirect' };
+      at = new URL(next, at).href;
+    }
+    return { came: false as const, why: 'too many redirects' };
+  }
+
+  /** The page of a script: only what is listed here, and anything else is refused by its name. */
+  function scriptPage() {
+    const only = <T extends object>(what: T): T => new Proxy(what, {
+      get(target, name) {
+        if (name in target || typeof name === 'symbol' || name === 'then') return Reflect.get(target, name);
+        throw new Error(`the simulated page does not know "${name}"`);
+      },
+    });
+    return only({
+      goto: async (address: string) => { const went = await go(address); if (!went.came) throw new Error(went.why); },
+      url: () => now.address,
+      title: async () => now.page?.title ?? '',
+      getByText: (text: string) => only({ click: async () => { if (!(await click(text))) throw new Error(`nothing shows "${text}"`); } }),
+      locator: (_selector: string) => only({ innerText: async () => textOf() }),
+      waitForLoadState: async () => { await there(); },
+    });
+  }
+
+  return {
+    listen(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    async open(address) {
+      await there('open');
+      return go(address);
+    },
+    async settled() { await there('settle'); },
+    address: () => now.address,
+    async title() { await there(); return now.page?.title ?? ''; },
+    async text() { await there(); return { text: textOf(), missing: [] }; },
+    async html() { await there(); return now.page ? render(now.page, now.member) : ''; },
+    async picture() { await there('picture'); return new TextEncoder().encode(`a picture of ${now.address}`); },
+    async asksPassword() { await there(); return shownPages().some(({ page }) => page.elements.some((element) => 'password' in element)); },
+    async links() {
+      await there();
+      return shownPages().flatMap(({ address, page }) => page.elements.flatMap((element) => ('link' in element
+        ? [{ text: element.link, address: new URL(element.to, address).href, download: element.download ?? false }]
+        : [])));
+    },
+    async file(address) {
+      await there('file');
+      let at = address;
+      for (let hop = 0; hop < 5; hop++) {
+        const { response } = await send(at, { method: 'GET', path: at });
+        const next = response?.headers.location;
+        if (!response) break;
+        if (!next) return { came: true, status: response.status, address: at, challenge: null, body: new TextEncoder().encode(response.body) };
+        at = new URL(next, at).href;
+      }
+      return { came: false, why: 'it did not come' };
+    },
+    click,
+    async scroll() {
+      await there('scroll');
+      if (now.scrolled || !now.page?.onScroll) return false;
+      now.scrolled = true;
+      for (const one of now.page.onScroll) await load(now.address, one);
+      return true;
+    },
+    async scrollToTop() { await there(); },
+    ask,
+    async holdBack(allowed) {
+      await there();
+      allows = allowed;
+      return { arm: () => { armed = true; }, held: () => held, stop: async () => { armed = false; } };
+    },
+    scriptPage,
+    async close() {
+      await computer.gate(pid);
+      if (browser.tabs.includes(tab)) computer.closeTabs(browser, (one) => one === tab);
+    },
+  };
+}
