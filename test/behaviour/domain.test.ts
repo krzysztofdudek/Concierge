@@ -4,7 +4,7 @@ import { judge, refusalOf } from '../../src/browser/domain/answer.ts';
 import { RETRY_MS, retryMs } from '../../src/browser/domain/pace.ts';
 import { namesFolder } from '../../src/browser/domain/profile.ts';
 import { parseAbout } from '../../src/scripts/domain/about.ts';
-import { safeHtml, safeText, safeUrl } from '../../src/shared/domain/secrets.ts';
+import { safeHtml, safeText, safeUrl, sitesOnly } from '../../src/shared/domain/secrets.ts';
 import { isSignInUrl } from '../../src/shared/domain/signin.ts';
 import { isZombie } from '../../src/browser/domain/profile.ts';
 import { carried, unmarked } from '../../src/shared/domain/environment.ts';
@@ -88,4 +88,11 @@ test('a process that ended and that nobody reaps does not count as running', () 
 test('the program of the person gets their environment, without what a session of an agent left there', () => {
   const env = { API_TOKEN: 't', XDG_SESSION_ID: '1', SSH_AGENT_PID: '2', AGENT_SESSION_ID: 'm', OTHER_THREAD_ID: 'm', AI_AGENT: 'm', LC_AGENT_MARK: 'm', USER: undefined };
   assert.deepEqual(Object.keys(unmarked(env)), ['API_TOKEN', 'XDG_SESSION_ID', 'SSH_AGENT_PID']);
+});
+
+test('a quiet profile is told the site alone, whatever stands in the rest of an address', () => {
+  for (const address of ['https://a.example/Ada_(person)', 'https://a.example/x?filter[name]=Ada', "https://a.example/O'Brien", 'https://a.example/(Ada)']) {
+    assert.equal(sitesOnly(`asked ${address} now`), 'asked https://a.example now', address);
+  }
+  assert.equal(sitesOnly('<a href="https://example.com/Ada">: https://example.com/Ada, then'), '<a href="https://example.com">: https://example.com, then');
 });

@@ -5,8 +5,8 @@ import { refusalOf, refused } from '../../browser/domain/answer.ts';
 import type { Tab } from '../../browser/ports/browser.ts';
 import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
 import { fileName } from '../../shared/domain/names.ts';
-import { done, failed, firstLine, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
-import { asItIs, safe, safeHtml, safeJson, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
+import { done, failed, firstLine, hush, isRefusal, refuse, UNSAID, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { asItIs, safe, safeHtml, safeJson, safeText, safeUrl, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import { isSignInUrl } from '../../shared/domain/signin.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
 import { makePace, type Pace } from '../../browser/use-cases/pace.ts';
@@ -28,7 +28,7 @@ async function takePicture({ clock }: Command, tab: Tab): Promise<Uint8Array | R
 
 const FILE = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|tsv|zip|tar|tgz|gz|7z|json|xml|ya?ml|txt|md|ics|eml|msg|pem|p7s|asc|png|jpe?g|gif|webp|svg|mp[34])$/i;
 
-async function saveFiles(tab: Tab, pace: Pace, folder: ResultFolder, got: string[], missing: Safe[]): Promise<Refusal | null> {
+async function saveFiles(tab: Tab, pace: Pace, folder: ResultFolder, got: string[], missing: Safe[], quiet: boolean): Promise<Refusal | null> {
   const links = new Map((await tab.links()).filter((link) => isWebAddress(link.address) && (link.download || FILE.test(new URL(link.address).pathname))).map((link) => [link.address, link]));
   const taken = new Set(['page.txt', 'page.html', 'page.png', 'files.json', 'result.json']);
   const list = [];
@@ -40,9 +40,10 @@ async function saveFiles(tab: Tab, pace: Pace, folder: ResultFolder, got: string
     const refusal = refusalOf(response.status, response.challenge, response.address);
     if (refusal) return refused(refusal, address);
     if (response.status >= 300) { missing.push(safe`${address}: answered ${response.status}`); continue; }
-    const file = fileName(address, taken);
+    // A quiet profile numbers them: a name comes from an address.
+    const file = fileName(quiet ? new URL(`file-${list.length + 1}${/\.[a-z0-9]{1,5}$/i.exec(new URL(address).pathname)?.[0] ?? ''}`, address).href : address, taken);
     got.push(await folder.write(file, asItIs(response.body)));
-    list.push({ text, address: safeUrl(address), file });
+    list.push(quiet ? { file } : { text, address: safeUrl(address), file });
   }
   got.push(await folder.write('files.json', safeJson(list)));
   return null;
@@ -55,8 +56,9 @@ export async function look(command: Command & { results: Results }, name: string
   const folder = await command.results.folder(`look ${new URL(address).hostname}`, options.out);
   const got: string[] = [];
   const missing: Safe[] = [];
-  const asked = { command: 'look', profile: name, url: safeUrl(address), click: clicks, reads };
-  const leave = () => folder.write('result.json', safeJson({ asked, got, missing }));
+  const quiet = !!command.quiet;
+  const asked = { command: 'look', profile: name, url: quiet ? sitesOnly(address) : safeUrl(address), click: quiet ? clicks.length : clicks, reads: quiet ? reads.length : reads };
+  const leave = () => folder.write('result.json', safeJson({ asked, got, missing: quiet ? missing.map(sitesOnly) : missing }));
 
   const result = await withTab(command, name, 'look', options.wait, async (tab): Promise<Safe | Refusal> => {
     const seen = watch(tab);
@@ -85,7 +87,7 @@ export async function look(command: Command & { results: Results }, name: string
         else await keep('page.png', asItIs(picture));
       }
       if (options.files) {
-        const refusal = await saveFiles(tab, makePace(command.clock, command.say), folder, got, missing);
+        const refusal = await saveFiles(tab, makePace(command.clock, command.say), folder, got, missing, quiet);
         if (refusal) return refusal;
       }
       return seen.refusal() ?? (hold && heldRefusal(hold)) ?? lost ?? asItIs(`${header}${text}`);
@@ -95,14 +97,14 @@ export async function look(command: Command & { results: Results }, name: string
       await hold?.stop();
     }
   }).catch(async (e: unknown) => {
-    const why = safeText(firstLine(e));
+    const why = quiet ? UNSAID : safeText(firstLine(e));
     missing.unshift(why);
     await leave();
     command.say(safe`written: ${folder.path}`);
     throw fault(why);
   });
 
-  if (isRefusal(result)) missing.unshift(result.why);
+  if (isRefusal(result)) missing.unshift(quiet ? hush(result).why : result.why);
   await leave();
   const err = [safe`written: ${folder.path}`];
   return isRefusal(result) ? failed(result, [], err) : done([result], err);

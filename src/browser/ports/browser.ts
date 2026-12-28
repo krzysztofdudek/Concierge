@@ -24,9 +24,14 @@ export type Listener = { asked?(request: Heard): void; answered?(answer: Answere
 
 export type Link = { text: string; address: string; download: boolean };
 
-export type Ask = { address: string; method: string; headers: Record<string, string>; body?: string | Uint8Array; credentials: 'include' | 'same-origin'; mode?: 'same-origin'; redirect?: 'error' };
+export type Ask = { address: string; method: string; headers: Record<string, string>; body?: string | Uint8Array; credentials: 'include' | 'same-origin'; mode?: 'same-origin'; as?: 'bytes';
+  /**
+   * Whether the headers go to the address of a redirect too. `direct` without it sends them only to the origin asked
+   * first; `ask` without it leaves a redirect to the page.
+   */
+  mayCarry?(address: string): boolean };
 
-export type Answer = { status: number; address: string; headers: Record<string, string>; text: string };
+export type Answer = { status: number; address: string; headers: Record<string, string>; text: string; bytes?: Uint8Array };
 
 export type Came<T> = ({ came: true } & T) | { came: false; why: string };
 
@@ -38,6 +43,8 @@ export type Tab = {
   open(address: string): Promise<Came<object>>;
   /** Loaded, and nothing asked for a moment; some pages never stop, so there is a limit. */
   settled(): Promise<void>;
+  /** Leaves the page and closes the tab at once, however far it has loaded; gives the headers of a request it sent. */
+  leaveWith(request: Heard): Promise<Record<string, string>>;
   address(): string;
   title(): Promise<string>;
   text(): Promise<{ text: string; missing: string[] }>;
@@ -51,10 +58,15 @@ export type Tab = {
   /** Scrolls one screen down; false at the end. */
   scroll(): Promise<boolean>;
   scrollToTop(): Promise<void>;
-  ask(ask: Ask): Promise<Came<Answer>>;
+  /**
+   * From inside the page. `unallowed` says that no answer came because the other site lets no page ask it. With
+   * `mayCarry` a question whose steps cannot all be looked at is not taken further, and no answer comes.
+   */
+  ask(ask: Ask): Promise<Came<Answer> & { unallowed?: boolean }>;
   /**
    * The same question by the browser's own requests, with no page: the cookies of the profile go along only with
-   * `include`, a redirect is followed only on the same origin, and one that leads away is the answer, with its address.
+   * `include`. Each step of a redirect is looked at before it is taken: one that the headers may not go to gets none of
+   * them, only the cookies the browser has for it, and a body is never sent there.
    */
   direct(ask: Ask): Promise<Came<Answer>>;
   /** Once armed, whatever is not `allowed` stays in the browser. */

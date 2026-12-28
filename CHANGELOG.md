@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.4.0 (2026-12-28)
+
+### For the agent that updates
+- **Why:** A `concierge serve` that was started before the update runs the old code.
+- **Do:** Stop `concierge serve` and start it again.
+- **Only when:** `concierge serve` was running on this computer during the update.
+- **Restarts:** `concierge serve`. The browsers keep running and keep their sign-ins. A command that another computer had running through it ends and has to be asked again.
+- **Check:** `concierge status` begins with `concierge 0.4.0`, and with computers in `config.json` says that `serve` runs.
+
+### Added
+
+- `call(url, { as: 'bytes' })` gives an answer as bytes, for a picture or a file.
+- `call(url, { take: [403, 404] })` gives such an answer back to the script, and the run goes on. The third 403 in a row still ends it.
+- `call(url, { like, to: 'https://files.example' })` sends the copied headers to one other site too, or with `https://*.files.example` to its subdomains.
+- A profile with `"quiet": true` in `config.json` writes and says no address, no value of an argument and no title of a page.
+
+### Changed
+
+- The page of `call(url, { like, page })` is opened in a tab of its own and left the moment its request is heard, before it has loaded. So it has less time to mark something as read. The script's `page` does not show it.
+- `call` with `like` checks every step of a redirect before the copied headers go along. A step to a site that neither sent them nor is in `to`, or down to `http`, goes without them. While it asks, a service worker of the site is passed by.
+
+### Fixed
+
+- Since 0.1.0 a header that `call` had copied with `like` could follow a redirect to another site, when it was not `Authorization`. Now it cannot.
+
 ## 0.3.0 (2026-12-28)
 
 ### For the agent that updates

@@ -11,6 +11,9 @@ export function parseConfig(text: string, file: string): unknown {
 export const ownScripts = (config: unknown, name: string): string | null =>
   (config as { profiles?: Record<string, { scripts?: string }> } | null)?.profiles?.[name]?.scripts || null;
 
+export const quietProfile = (config: unknown, name: string): boolean =>
+  (config as { profiles?: Record<string, { quiet?: boolean }> } | null)?.profiles?.[name]?.quiet === true;
+
 type Member = { key: string; from: number; value: number; to: number };
 
 /** The members of the object that opens at `open`, in a text that is valid JSON. */

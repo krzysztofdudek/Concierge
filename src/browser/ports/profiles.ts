@@ -6,6 +6,8 @@ export type Profiles = {
   mend(name: string): Promise<string | null>;
   has(name: string): Promise<boolean>;
   keepsWindow(name: string): Promise<boolean>;
+  /** Whether what is written and said for it names no address, value of an argument or title. */
+  quiet(name: string): Promise<boolean>;
   /** The language the person set for the browser, or null. */
   language(): Promise<string | null>;
   /** The scripts folder that is its alone, as the settings write it, or null. */

@@ -2,8 +2,8 @@ import { fault } from '../../shared/domain/fault.ts';
 import type { Heard, Tab } from '../../browser/ports/browser.ts';
 import { openPage, watch } from '../../browser/use-cases/watch.ts';
 import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
-import { done, failed, firstLine, isRefusal, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
-import { safe, safeBody, safeHtml, safeJson, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
+import { done, failed, firstLine, hush, isRefusal, UNSAID, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { safe, safeBody, safeHtml, safeJson, safeText, safeUrl, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import type { Results } from '../../shared/ports/results.ts';
 import { click, holdOf } from './page.ts';
 import { scrollThrough } from '../../browser/use-cases/scroll.ts';
@@ -18,7 +18,11 @@ export async function requests(command: Command & { results: Results }, name: st
   const { match, click: clicks = [], reads = [] } = options;
   const entries = new Map<number, Entry>();
   const missing: Safe[] = [];
-  const asked = { command: 'requests', profile: name, url: safeUrl(address), match: match && safeText(match), click: clicks, reads };
+  const quiet = !!command.quiet;
+  const asked = quiet
+    ? { command: 'requests', profile: name, url: sitesOnly(address), click: clicks.length, reads: reads.length }
+    : { command: 'requests', profile: name, url: safeUrl(address), match: match && safeText(match), click: clicks, reads };
+  const lacks = () => (quiet ? missing.map(sitesOnly) : missing);
 
   const result = await withTab(command, name, 'requests', options.wait, async (tab): Promise<Refusal | null> => {
     const answers: Promise<void>[] = [];
@@ -43,9 +47,9 @@ export async function requests(command: Command & { results: Results }, name: st
       await hold.stop();
     }
   }).catch(async (e: unknown) => {
-    const why = safeText(firstLine(e));
+    const why = quiet ? UNSAID : safeText(firstLine(e));
     const left = await command.results.folder(`requests ${new URL(address).hostname}`, options.out);
-    await left.write('result.json', safeJson({ asked, got: [], missing: [why, ...missing] }));
+    await left.write('result.json', safeJson({ asked, got: [], missing: [why, ...lacks()] }));
     command.say(safe`written: ${left.path}`);
     throw fault(why);
   });
@@ -57,8 +61,10 @@ export async function requests(command: Command & { results: Results }, name: st
     ...(r.start ? [safe`    ${r.start}`] : []),
   ]);
   const folder = await command.results.folder(`requests ${new URL(address).hostname}`, options.out);
-  await folder.write('requests.json', safeJson(list));
-  await folder.write('result.json', safeJson({ asked, got: ['requests.json'], missing: [...(isRefusal(result) ? [result.why] : []), ...missing] }));
+  await folder.write('requests.json', safeJson(quiet
+    ? list.map(({ method, address: to, status, type, headers }) => ({ method, site: sitesOnly(to), status, type, headers }))
+    : list));
+  await folder.write('result.json', safeJson({ asked, got: ['requests.json'], missing: [...(isRefusal(result) ? [quiet ? hush(result).why : result.why] : []), ...lacks()] }));
   const err = [safe`written: ${folder.path}`];
   return isRefusal(result) ? failed(result, out, err) : done(out, err);
 }

@@ -1,5 +1,5 @@
 import { refuse, type Refusal } from '../../shared/domain/refusal.ts';
-import { safe, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
+import { safe, safeUrl, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import { refused } from '../domain/answer.ts';
 import { LONGEST_WAIT_MS, nap, pauseOf, RETRIES, retryMs, saysWait } from '../domain/pace.ts';
@@ -49,7 +49,7 @@ export function makePace(clock: Clock, say: (line: Safe) => void): Pace {
           lane.notBefore = clock.now() + ms;
           if (ms > LONGEST_WAIT_MS) {
             const minutes = Math.ceil(ms / 60_000);
-            return { no: { ...refuse('refused', safe`the page asks to wait ${minutes} minutes (${heard.status}): ${safeUrl(address)}. Stopped: coming back sooner would make it worse.`), noNote: true } };
+            return { no: { ...refuse('refused', safe`the page asks to wait ${minutes} minutes (${heard.status}): ${safeUrl(address)}. Stopped: coming back sooner would make it worse.`), hushed: safe`the page asks to wait ${minutes} minutes (${heard.status}): ${sitesOnly(address)}. Stopped: coming back sooner would make it worse.`, noNote: true } };
           }
           if (again === RETRIES) return { no: refused(`${heard.status} ${RETRIES + 1} times`, address) };
           waited++;

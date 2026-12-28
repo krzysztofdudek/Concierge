@@ -30,7 +30,8 @@ import { listSchedules, openFaults, resume, resumeSchedules } from './schedules/
 import type { Memory as ScheduleMemory } from './schedules/ports/memory.ts';
 import { confirm, write, type Writing } from './scripts/use-cases/write.ts';
 import type { Plans } from './scripts/ports/plans.ts';
-import { failed, isRefusal, type Outcome } from './shared/domain/refusal.ts';
+import { fault } from './shared/domain/fault.ts';
+import { failed, hush, isRefusal, UNSAID, type Outcome, type Refusal } from './shared/domain/refusal.ts';
 import { safe, joined, type Safe } from './shared/domain/secrets.ts';
 import { VERSION } from './shared/domain/version.ts';
 import type { Clock } from './shared/ports/clock.ts';
@@ -41,10 +42,20 @@ export type Ports = { clock: Clock; results: Results; profiles: Profiles; queue:
 /** The application of one command: its ports are made for it, so the queue and the browser know whose tabs and place are whose. */
 export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false, print: (line: Safe) => void = () => {}) {
   const command: Command & { results: Results; library: Library; areas: Areas; folder: string; memory: Memory; plans: Plans } = { ...ports, say, tabs: new Set(), turns: new Set(), ...(limited ? { fence: makeFence(ports.browser) } : {}) };
+  /** What a quiet profile's command ends with names nothing that it keeps to itself. */
+  const quieted = async (work: () => Promise<Outcome>): Promise<Outcome> => {
+    try {
+      const outcome = await work();
+      return command.quiet && outcome.refusal ? { ...outcome, refusal: hush(outcome.refusal) } : outcome;
+    } catch (e) {
+      if (!command.quiet) throw e;
+      throw fault(UNSAID);
+    }
+  };
   /** Without a name it is the profile of the area of the folder. */
   const named = async (name: string | null, then: (name: string) => Promise<Outcome>): Promise<Outcome> => {
     const found = name ?? await profileOfFolder(command);
-    return isRefusal(found) ? failed(found) : then(found);
+    return isRefusal(found) ? failed(found) : quieted(() => then(found));
   };
   const far = { ...ports, say, print, lines: new Set<Line>(), stopping: false };
   let serving: Promise<Outcome> | null = null;
@@ -84,9 +95,11 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false
     look: (given: string | null, address: string, options: Look) => named(given, (name) => look(command, name, address, options)),
     ask: (given: string | null, page: string, address: string, options: Asking) => named(given, (name) => ask(command, name, page, address, options)),
     requests: (given: string | null, address: string, options: Requests) => named(given, (name) => requests(command, name, address, options)),
-    run: (name: string | null, script: string, options: Run) => run(command, name, script, options),
-    write: (name: string | null, script: string, options: Writing) => write(command, name, script, options),
-    confirm: (folder: string, waitMin?: number) => confirm(command, folder, waitMin),
+    run: (name: string | null, script: string, options: Run) => quieted(() => run(command, name, script, options)),
+    write: (name: string | null, script: string, options: Writing) => quieted(() => write(command, name, script, options)),
+    confirm: (folder: string, waitMin?: number) => quieted(() => confirm(command, folder, waitMin)),
+    /** A refusal that comes before the command begins, as to another computer. */
+    refusedOf: async (name: string | null, refusal: Refusal): Promise<Refusal> => (name !== null && await ports.profiles.quiet(name) ? hush(refusal) : refusal),
     schedules: () => listSchedules(told),
     resume: (name: string) => resume(told, name),
     status: async () => served(ports.program, await works(), VERSION),

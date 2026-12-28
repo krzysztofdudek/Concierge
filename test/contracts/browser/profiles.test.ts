@@ -35,6 +35,10 @@ function contract(side: string, make: (t: TestContext, config?: unknown) => Prof
     assert.equal(await profiles.ownScripts('apart'), '~/apart');
     assert.equal(await profiles.ownScripts('home'), null);
   });
+  test(`${side} profiles: only one that the configuration calls quiet is quiet`, async (t) => {
+    const profiles = make(t, { profiles: { a: { quiet: true }, b: { quiet: 'yes' } } });
+    assert.deepEqual([await profiles.quiet('a'), await profiles.quiet('b'), await profiles.quiet('c'), await make(t).quiet('a')], [true, false, false, false]);
+  });
   test(`${side} profiles: a new one has no sign-in until one ended there`, async (t) => {
     const profiles = make(t);
     await profiles.add('a');

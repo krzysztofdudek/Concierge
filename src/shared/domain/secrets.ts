@@ -110,3 +110,14 @@ export const safe = (words: TemplateStringsArray, ...values: unknown[]): Safe =>
   words.reduce((out, word, index) => out + cleanText(values[index - 1]) + word) as Safe;
 
 export const joined = (lines: readonly Safe[], by: string = '\n'): Safe => lines.join(by) as Safe;
+
+/** For a quiet profile: every address down to its site, so that no path, query or title in one is named. */
+export const sitesOnly = (text: string): Safe => cleanText(text).replace(/\b(?:https?|wss?|file|data|blob):[^\s"<>]*[^\s"<>.,;:]/gi,
+  (address) => (/^(https?|wss?):/i.test(address) && URL.canParse(address) ? new URL(address).origin : 'an address')) as Safe;
+
+/** A name for what an address or a script chose, which says nothing about it: two rounds of FNV-1a. */
+export const nameless = (text: string): string => [0x811c9dc5, 0x01000193].map((seed) => {
+  let hash = seed;
+  for (let at = 0; at < text.length; at++) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, '0');
+}).join('');

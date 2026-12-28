@@ -1,5 +1,6 @@
-import { done, failed, firstLine, refuse, type Outcome } from '../../shared/domain/refusal.ts';
+import { done, failed, firstLine, refuse, UNSAID, type Outcome } from '../../shared/domain/refusal.ts';
 import { asItIs, safe, safeText, type Safe } from '../../shared/domain/secrets.ts';
+import { quietProfile } from '../../shared/domain/config.ts';
 import { isPlainName } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import { computersOf, scheduled, type Computer } from '../domain/computers.ts';
@@ -141,9 +142,11 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
       const { jobs } = link;
       jobs.set(id, job);
       const over: Promise<void> = work(link, line, id, parts, message.wait, job)
-        .catch((e: unknown) => {
+        .catch(async (e: unknown) => {
           // Whatever one ask throws ends that ask alone, and is told to whoever asked.
-          const why = safeText(hidden(firstLine(e)));
+          const settings = await program.settings();
+          const quiet = parts.profile !== null && 'config' in settings && quietProfile(settings.config, parts.profile);
+          const why = quiet ? UNSAID : safeText(hidden(firstLine(e)));
           say(safe`${parts.command} of ${link.computer.name} failed: ${why}`);
           end(1, safe`concierge: the command failed on ${asItIs(COMPUTER)}: ${why}`);
         })

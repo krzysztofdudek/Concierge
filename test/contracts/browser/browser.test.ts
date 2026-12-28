@@ -7,13 +7,19 @@ import { simulatedBrowser } from '../../../sim/ports/browser/browser.ts';
 import { simulatedQueue } from '../../../sim/ports/browser/queue.ts';
 import { makeComputer } from '../../../sim/ports/computer.ts';
 import { serve } from '../../../sim/server/server.ts';
+import { binaryOf } from '../../../sim/ports/browser/site.ts';
 import { village } from '../../../sim/worlds/village.ts';
 import { chromiumBrowser } from '../../../src/browser/adapters/browser/chromium.ts';
-import type { Answer, Answered, Browser, Came, Session, Tab } from '../../../src/browser/ports/browser.ts';
+import type { Answer, Answered, Browser, Came, Heard, Session, Tab } from '../../../src/browser/ports/browser.ts';
 import { systemClock } from '../../../src/shared/adapters/clock/system.ts';
 import { borrowedBrowsers, carriedNames, got, lives, marked, looked, neverReady, scratch } from '../../driver/real.ts';
 
-type Side = { browser: Browser; origin: string; elsewhere: string; reachedElsewhere?: { path: string }[] };
+type Side = { browser: Browser; origin: string; elsewhere: string;
+  /** The page at `path` has been left: it never said that it had loaded, and what it still waited for was given up. */
+  left(path: string): Promise<void>;
+  /** What reached the site and the other one, each with whether it carried the page's header. */
+  heard(): string[];
+  hits?: { headers: Record<string, string> }[]; reachedElsewhere?: { method: string; path: string; headers: Record<string, string> }[] };
 
 /** One browser for all the tests of a side, and a tab of its own for each. */
 function contract(side: string, make: () => Promise<Side>) {
@@ -80,7 +86,7 @@ function contract(side: string, make: () => Promise<Side>) {
     assert.ok(scrolled.includes(at('/api/tools?page=2')));
   });
 
-  on('a question by the browser itself carries the cookies only when told, bytes go as they are, and a redirect that leads away is the answer', async (tab, at) => {
+  on('a question by the browser itself carries the cookies only when told, bytes go as they are, and a redirect is followed', async (tab, at) => {
     const bytes = new TextEncoder().encode('raw bytes');
     const searched = (answer: Came<Answer>) => (answer.came ? JSON.parse(answer.text).asked : answer.why);
     const direct = (path: string, credentials: 'include' | 'same-origin', body?: Uint8Array) =>
@@ -93,7 +99,6 @@ function contract(side: string, make: () => Promise<Side>) {
     const status = async (answer: Promise<Came<Answer>>) => { const got = await answer; return got.came ? [got.status, new URL(got.address).pathname] : got.why; };
     assert.deepEqual(await status(direct('/files/members.csv', 'include')), [200, '/files/members.csv']);
     assert.deepEqual(await status(direct('/files/members.csv', 'same-origin')), [200, '/sign-in']);
-    assert.deepEqual(await status(direct('/to-here', 'include')), [302, '/notes']);
   });
 
   on('what a click would send is held back once armed, and goes out before', async (tab, at) => {
@@ -176,6 +181,161 @@ function contract(side: string, make: () => Promise<Side>) {
     assert.ok(own.includes('127.0.0.1'));
     assert.deepEqual((await made.browser.resolve('nothing.invalid')).at, []);
   });
+  on('bytes come as they are, some megabytes of them, from the page and without one', async (tab, at) => {
+    await open(tab, at('/'));
+    for (const by of ['ask', 'direct'] as const) {
+      const got = await tab[by]({ address: at('/api/photo'), method: 'GET', headers: {}, credentials: 'same-origin', as: 'bytes' });
+      assert.ok(got.came && got.status === 200);
+      assert.ok(Buffer.from(got.bytes!).equals(binaryOf(3_000_000)), by);
+      assert.equal(got.text, '');
+    }
+  });
+
+  for (const [what, path, like] of [['of the page', '/inbox', '/never/inbox'], ['of a worker', '/desk', '/api/tools']] as const) {
+    on(`a page is left at once at a request ${what}, before it has loaded and before an answer to that request`, async (tab, at) => {
+      const heard = Promise.withResolvers<Heard>();
+      tab.listen({ asked: (request) => { if (!request.navigation && request.address.includes(like)) heard.resolve(request); } });
+      // Not waited for: the request comes while the page is still opening.
+      const opening = tab.open(at(path)).catch(() => { /* the page was left under it */ });
+      const headers = await tab.leaveWith(await heard.promise);
+      assert.deepEqual([headers['x-tool-key'], tab.address()], ['made-by-the-page', 'about:blank']);
+      await opening;
+      await made.left(path);
+    });
+  }
+
+  on('headers go along a redirect only where they may, looked at before each step', async (tab, at) => {
+    await open(tab, at('/'));
+    const headers = { 'x-tool-key': 'made-by-the-page' };
+    const reached = async (mayCarry?: (address: string) => boolean) => {
+      const before = made.heard().length;
+      const got = await tab.direct({ address: at('/api/hop'), method: 'GET', headers, credentials: 'same-origin', ...(mayCarry ? { mayCarry } : {}) });
+      assert.ok(got.came && got.status === 200, JSON.stringify(got));
+      return made.heard().slice(before);
+    };
+    assert.deepEqual(await reached(), ['/api/hop with it', 'elsewhere /taken without it']);
+    assert.deepEqual(await reached(() => true), ['/api/hop with it', 'elsewhere /taken with it']);
+  });
+
+  on('a question from the page with copied headers, and a redirect of it, give them only to where they may go', async (tab, at) => {
+    await open(tab, at('/'));
+    const headers = { 'x-tool-key': 'made-by-the-page' };
+    const reached = async (path: string, mayCarry: (address: string) => boolean, guarded = false) => {
+      made.heard();
+      const before = made.heard().length;
+      if (guarded) await tab.guard(async () => true, () => {});
+      const got = await tab.ask({ address: at(path), method: 'GET', headers, credentials: 'same-origin', mayCarry });
+      assert.ok(got.came && got.status === 200, JSON.stringify(got));
+      return made.heard().slice(before);
+    };
+    const only = (address: string) => new URL(address).origin === new URL(at('/')).origin;
+    assert.deepEqual(await reached('/api/hop', only), ['/api/hop with it', 'elsewhere /taken without it']);
+    assert.deepEqual(await reached('/api/hop', () => true), ['/api/hop with it', 'elsewhere /taken with it']);
+    // Also where a fence stops each request before this does.
+    assert.deepEqual(await reached('/api/hop', only, true), ['/api/hop with it', 'elsewhere /taken without it']);
+  });
+
+  on('a question with copied headers is known however it is spelled, and at every step', async (tab, at) => {
+    await open(tab, at('/'));
+    const only = (address: string) => new URL(address).origin === new URL(at('/')).origin;
+    const headers = { 'x-tool-key': 'made-by-the-page', Accept: 'text/plain', accept: 'application/json', referer: 'http://nowhere.example/', 'x-name': 'Ren\u00e9' };
+    for (const path of ['/api/hop?a=1|2 3', '/api/hop#part']) {
+      const before = made.heard().length;
+      const got = await tab.ask({ address: at(path), method: 'get', headers, credentials: 'same-origin', mayCarry: only });
+      assert.ok(got.came && got.status === 200, JSON.stringify(got));
+      assert.deepEqual(made.heard().slice(before).map((one) => one.replace(/\?\S*/, '')), ['/api/hop with it', 'elsewhere /taken without it'], path);
+    }
+  });
+
+  on('a redirect kept by the browser, one that leads back, and two questions at once give the headers only where they may go', async (tab, at) => {
+    await open(tab, at('/'));
+    const only = (address: string) => new URL(address).origin === new URL(at('/')).origin;
+    const ask = (path: string, mayCarry = only) => tab.ask({ address: at(path), method: 'GET', headers: { 'x-tool-key': 'made-by-the-page' }, credentials: 'same-origin', mayCarry });
+    const reached = async (work: () => Promise<Came<Answer>[]>) => {
+      const before = made.heard().length;
+      for (const got of await work()) assert.ok(got.came && got.status === 200, JSON.stringify(got));
+      return made.heard().slice(before);
+    };
+    // The second time the browser may follow the redirect out of its cache.
+    for (const _ of [1, 2]) assert.deepEqual((await reached(async () => [await ask('/api/moved-for-good')])).filter((one) => one.startsWith('elsewhere')), ['elsewhere /taken without it']);
+    const back = await reached(async () => [await ask('/api/away-and-back')]);
+    // Back on the first site they may go along again.
+    assert.deepEqual(back.sort(), ['/api/away-and-back with it', '/api/hours with it', 'elsewhere /back without it']);
+    // The made-up site turns every redirect into a GET; only a real one keeps the body for the next step.
+    if (side === 'real') {
+      const away = made.reachedElsewhere!.length;
+      const posted = await tab.ask({ address: at('/api/post-away'), method: 'POST', headers: { 'x-tool-key': 'made-by-the-page' }, body: 'x', credentials: 'same-origin', mayCarry: only });
+      assert.ok(!posted.came && /was stopped/.test(posted.why), JSON.stringify(posted));
+      assert.deepEqual(made.reachedElsewhere!.slice(away).filter((one) => one.method !== 'OPTIONS'), []);
+    }
+    const both = await reached(() => Promise.all([ask('/api/hop'), ask('/api/hop', () => true)]));
+    assert.deepEqual(both.filter((one) => one.startsWith('elsewhere')).sort(), ['elsewhere /taken with it', 'elsewhere /taken without it']);
+  });
+
+  if (side === 'real') test('real browser: what the page asks by itself meanwhile, the same address too, keeps its own headers', async () => {
+    await ready();
+    const tab = await session.tab();
+    await tab.open(`${made.origin}/`);
+    const page = tab.scriptPage() as { evaluate(code: string): Promise<unknown> };
+    await page.evaluate(`globalThis.asking = true; (function again() { if (asking) fetch('/api/hop', { headers: { 'x-tool-key': 'its-own' } }).then(again, again); })()`);
+    const from = made.hits!.length;
+    const away = made.reachedElsewhere!.length;
+    const got = await tab.ask({ address: `${made.origin}/api/hop`, method: 'GET', headers: { 'x-tool-key': 'made-by-the-page' }, credentials: 'same-origin', mayCarry: (address) => address.startsWith(made.origin) });
+    await page.evaluate('asking = false');
+    await tab.close();
+    assert.ok(got.came, JSON.stringify(got));
+    const carried = (hits: { headers: Record<string, string> }[]) => hits.map((hit) => hit.headers['x-tool-key']);
+    assert.ok(!carried(made.reachedElsewhere!.slice(away)).includes('made-by-the-page'));
+    assert.ok(carried(made.hits!.slice(from)).includes('its-own'));
+    assert.ok(carried(made.reachedElsewhere!.slice(away)).includes('its-own'), 'what is the page\'s own goes as the page sends it');
+  });
+
+  on('a site that lets no page ask it gets no answer to the page, and one to the browser itself', async (tab, at) => {
+    await open(tab, at('/'));
+    const address = `${made.elsewhere}/closed`;
+    const ask = { address, method: 'GET', headers: { 'x-tool-key': 'made-by-the-page' }, credentials: 'same-origin', mayCarry: () => true } as const;
+    const refused = await tab.ask(ask);
+    assert.ok(!refused.came && refused.unallowed, JSON.stringify(refused));
+    const nowhere = await tab.ask({ ...ask, address: 'http://nothing.invalid/x' });
+    assert.ok(!nowhere.came && !nowhere.unallowed, JSON.stringify(nowhere));
+    const got = await tab.direct(ask);
+    assert.ok(got.came && got.status === 200);
+  });
+
+  if (side === 'real') test('real browser: a question from the page is a page\'s own, and one without a page says what it is told to', async () => {
+    await ready();
+    const tab = await session.tab();
+    await tab.open(`${made.origin}/`);
+    const from = made.hits!.length;
+    const headers = { 'x-tool-key': 'made-by-the-page' };
+    await tab.ask({ address: `${made.origin}/api/tools`, method: 'GET', headers, credentials: 'same-origin', mayCarry: () => true });
+    const said = { referer: `${made.origin}/tools`, origin: made.origin, 'accept-language': 'pl' };
+    await tab.direct({ address: `${made.origin}/api/tools`, method: 'GET', headers: { ...headers, ...said }, credentials: 'same-origin' });
+    const [page, none] = made.hits!.slice(from).map((hit) => hit.headers);
+    assert.deepEqual([page!.referer, page!['sec-fetch-mode'], page!['sec-fetch-site'], page!['x-tool-key']], [`${made.origin}/`, 'cors', 'same-origin', 'made-by-the-page']);
+    assert.deepEqual([none!.referer, none!.origin, none!['accept-language'], none!['sec-fetch-mode']], [said.referer, said.origin, 'pl', undefined]);
+    await tab.close();
+  });
+
+  if (side === 'real') test('real browser: a redirect that a service worker follows is stripped as well', async () => {
+    await ready();
+    const tab = await session.tab();
+    await tab.open(`${made.origin}/`);
+    const page = tab.scriptPage() as { evaluate(code: string): Promise<unknown> };
+    await page.evaluate(`(async () => {
+      const claimed = new Promise((done) => { navigator.serviceWorker.oncontrollerchange = done; });
+      await navigator.serviceWorker.register('/passing-worker.js');
+      await claimed;
+    })()`);
+    made.heard();
+    const before = made.heard().length;
+    const got = await tab.ask({ address: `${made.origin}/api/hop`, method: 'GET', headers: { 'x-tool-key': 'made-by-the-page' }, credentials: 'same-origin', mayCarry: (address) => address.startsWith(made.origin) });
+    await page.evaluate('navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((one) => one.unregister())))');
+    await tab.close();
+    assert.ok(got.came, JSON.stringify(got));
+    assert.deepEqual(made.heard().slice(before), ['/api/hop with it', 'elsewhere /taken without it']);
+  });
+
   // Frames, windows and sockets are things only a real browser has.
   if (side === 'real') test('real browser: a guard reaches frames of another site, windows the page opens and sockets, and leaves other tabs alone', async () => {
     await ready();
@@ -333,10 +493,17 @@ function contract(side: string, make: () => Promise<Side>) {
 }
 
 contract('simulated', async () => {
+  // The one redirect of the village leads to its made-up partner; a real one to the second server.
   const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   const place = await simulatedQueue(computer, 1).join('p', 'contract', false);
   await place.hold();
-  return { browser: simulatedBrowser(computer, 1), origin: village.origin, elsewhere: village.elsewhere };
+  computer.closedToPages.add('/closed');
+  const led = (to: string) => ({ redirect: to });
+  computer.site = { ...computer.site, routes: { ...computer.site.routes,
+    '/api/moved-for-good': led(`${village.elsewhere}/taken`), '/api/away-and-back': led(`${village.elsewhere}/back`), '/back': led(`${village.origin}/api/hours`) } };
+  const read = () => computer.reached.filter((one) => new URL(one.address).pathname === '/api/read');
+  return { browser: simulatedBrowser(computer, 1), origin: village.origin, elsewhere: village.elsewhere, async left() { assert.deepEqual(read(), []); },
+    heard: () => computer.reached.map(({ address, headers = {} }) => `${address.startsWith(village.elsewhere) ? 'elsewhere ' : ''}${new URL(address).pathname} ${headers['x-tool-key'] ? 'with' : 'without'} it`) };
 });
 
 const options = (home: string) => ({ home, browsers: borrowedBrowsers(), clock: systemClock(10), quietMs: 50, env: process.env });
@@ -351,8 +518,29 @@ contract('real', async () => {
   const home = scratch({ after: (end) => ends.push(end) });
   profileIn(home, 'p');
   const server = await serve(village);
+  server.lead('/api/hop', `${server.elsewhere}/taken`);
+  server.lead('/api/moved-for-good', `${server.elsewhere}/taken`, 301);
+  server.lead('/api/post-away', `${server.elsewhere}/posted`, 307);
+  server.lead('/api/away-and-back', `${server.elsewhere}/back`);
+  server.lead('elsewhere/back', `${server.origin}/api/hours`);
   ends.push(() => server.close());
-  return { browser: chromiumBrowser({ ...options(home), clickMs: 1000 }), origin: server.origin, elsewhere: server.elsewhere, reachedElsewhere: server.elsewhereHits };
+  const left = async (path: string) => {
+    // By events: the browser gives up what the page still waited for, and the page never says that it has loaded.
+    await server.abandoned(path === '/inbox' ? '/never/picture' : '/never/desk-picture');
+    assert.deepEqual(server.hits.filter((hit) => hit.path === '/api/read'), []);
+  };
+  const told = (one: { path: string; headers: Record<string, string> }, where: string) => `${where}${one.path} ${one.headers['x-tool-key'] ? 'with' : 'without'} it`;
+  let seen = [0, 0];
+  const all: string[] = [];
+  // In the order they came: each server writes down its own.
+  const heard = () => {
+    // A preflight names the headers and carries none.
+    const [main, other] = [server.hits.slice(seen[0]), server.elsewhereHits.slice(seen[1])].map((hits) => hits.filter((one) => one.method !== 'OPTIONS'));
+    seen = [server.hits.length, server.elsewhereHits.length];
+    all.push(...main.map((one) => told(one, '')), ...other.map((one) => told(one, 'elsewhere ')));
+    return all;
+  };
+  return { left, heard, hits: server.hits, browser: chromiumBrowser({ ...options(home), clickMs: 1000 }), origin: server.origin, elsewhere: server.elsewhere, reachedElsewhere: server.elsewhereHits };
 });
 
 after(async () => { for (const end of ends.reverse()) await end(); });

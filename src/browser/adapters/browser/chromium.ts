@@ -418,6 +418,25 @@ function session(browser: Chromium, window: boolean, tabs: string, clock: Clock,
   };
 }
 
+/** Runs inside the page: it is written into it as text, so it may use nothing from outside itself. */
+async function inPage(to: string, init: RequestInit, packed: string | null, binary: boolean) {
+  try {
+    const response = await fetch(to, packed === null ? init : { ...init, body: Uint8Array.from(atob(packed), (c) => c.charCodeAt(0)) });
+    const about = { came: true as const, status: response.status, address: response.url, headers: Object.fromEntries(response.headers) };
+    if (!binary) return { ...about, text: await response.text(), packed: null };
+    const all = new Uint8Array(await response.arrayBuffer());
+    let text = '';
+    // In pieces: a call takes only so many arguments.
+    for (let at = 0; at < all.length; at += 0x8000) text += String.fromCharCode(...all.subarray(at, at + 0x8000));
+    return { ...about, text: '', packed: btoa(text) };
+  } catch (e) {
+    return { came: false as const, why: (e as Error).message }; // the browser would not send it
+  }
+}
+
+// Names one question apart from another on the same page.
+let questions = 0;
+
 function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, clickMs }: Waits, opened: (popup: Page) => void = () => {}): Tab {
   const own = new Set<Page>();
   // Asked while the page is there: once it is closed it can no longer say its name.
@@ -531,6 +550,74 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     return true;
   }
 
+  /**
+   * The page follows a redirect itself, with the headers it was given. So the question is asked from a world of its own
+   * in the page, under a name that the protocol gives back in each request's stack, and each of its steps is stopped
+   * before it goes: one to where the headers may not go has them taken off; a body cannot be, so that step is not taken.
+   * It is the page's session that hears the steps: the browser's own hears nothing of a document that was loaded before
+   * it asked. The page's does not hear a service worker, so the question goes past it.
+   */
+  async function looked(address: string, init: object, packed: string | null, binary: boolean, headers: Record<string, string>, mayCarry: (address: string) => boolean) {
+    const talk = await context.newCDPSession(page);
+    try {
+      await talk.send('Network.enable');
+      await talk.send('Network.setBypassServiceWorker', { bypass: true });
+      const { frameTree } = await talk.send('Page.getFrameTree');
+      const { executionContextId } = await talk.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id });
+      const name = `concierge:question-${++questions}`;
+      const run = async (expression: string) => {
+        const { result, exceptionDetails } = await talk.send('Runtime.evaluate', { expression: `${expression}\n//# sourceURL=${name}`, contextId: executionContextId, awaitPromise: true, returnByValue: true });
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+        return result.value as unknown;
+      };
+      // The address as the browser spells it, which is how a step of the question names it.
+      const spelled = String(await run(`new Request(${JSON.stringify(address)}).url`).catch(() => address /* fetch will say why */)).split('#')[0];
+      const method = (init as { method: string }).method.toUpperCase();
+
+      type Stack = { callFrames: { url: string }[]; parent?: Stack };
+      const stacks = new Map<string, PromiseWithResolvers<Stack | undefined>>();
+      const stackOf = (id: string) => stacks.get(id) ?? stacks.set(id, Promise.withResolvers()).get(id)!;
+      // A question that a preflight turns down is never stopped before it goes, so it is known from here too.
+      const mine = new Set<string>();
+      const ours = (stack: Stack | undefined): boolean => !!stack && (stack.callFrames.some((frame) => frame.url === name) || ours(stack.parent));
+      talk.on('Network.requestWillBeSent', ({ requestId, initiator }) => {
+        if (ours(initiator.stack)) mine.add(requestId);
+        stackOf(requestId).resolve(initiator.stack);
+      });
+      const unallowedOnes = new Set<string>();
+      talk.on('Network.loadingFailed', ({ requestId, corsErrorStatus, blockedReason }) => { if (corsErrorStatus || blockedReason === 'csp') unallowedOnes.add(requestId); });
+
+      const given = new Set(Object.keys(headers).map((one) => one.toLowerCase()));
+      let stopped = false;
+      talk.on('Fetch.requestPaused', ({ requestId, networkId, request }) => void (async () => {
+        const stop = () => { stopped = true; return talk.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); };
+        const stack = networkId === undefined ? undefined : await stackOf(networkId).promise;
+        if (networkId === undefined || !mine.has(networkId)) {
+          // One to the same address that nobody can be told to have sent may be the question.
+          if (!stack && request.method === method && request.url === spelled && Object.keys(request.headers).some((one) => given.has(one.toLowerCase()))) return stop();
+          return talk.send('Fetch.continueRequest', { requestId });
+        }
+        try {
+          if (mayCarry(request.url)) return await talk.send('Fetch.continueRequest', { requestId });
+          if (request.hasPostData) return await stop();
+          const left = Object.entries(request.headers).filter(([one]) => !given.has(one.toLowerCase())).map(([one, value]) => ({ name: one, value }));
+          await talk.send('Fetch.continueRequest', { requestId, headers: left });
+        } catch {
+          await stop(); // a step whose headers cannot be cleaned does not go
+        }
+      })().catch(() => { /* the request or the browser is gone */ }));
+      await talk.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+
+      const answer = await run(`(${inPage})(${JSON.stringify(address)}, ${JSON.stringify(init)}, ${JSON.stringify(packed)}, ${binary})`) as Awaited<ReturnType<typeof inPage>>;
+      if (stopped) return { came: false as const, why: 'a step of it was stopped, so that the copied headers go nowhere they may not' };
+      if (answer.came && !mine.size) return { came: false as const, why: 'its steps could not be looked at, so its answer is not taken' };
+      const unallowed = !answer.came && [...mine].some((id) => unallowedOnes.has(id));
+      return unallowed ? { ...answer, unallowed } : answer;
+    } finally {
+      await talk.detach().catch(() => { /* the browser is gone */ });
+    }
+  }
+
   async function settled() {
     // A page that never loads is read as far as it came.
     await page.waitForLoadState('load', { timeout: 15_000 }).catch(() => { /* never loads */ });
@@ -553,6 +640,15 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       }
     },
     settled,
+    async leaveWith(request) {
+      // Asked for before the page is left, and taken after: nothing of the page is waited for.
+      const headers = request.headers();
+      headers.catch(() => { /* its caller hears it */ });
+      await page.goto('about:blank').catch(() => { /* gone already, and so left */ });
+      // The browser keeps the page it left, with what it still waits for, until the tab is gone.
+      await this.close();
+      return headers;
+    },
     address: () => page.url(),
     title: () => page.title(),
     async text() {
@@ -621,42 +717,45 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     async scrollToTop() {
       await page.evaluate(() => scrollTo(0, 0));
     },
-    async ask({ address, body, ...options }) {
+    async ask({ address, body, as, mayCarry, ...options }) {
       // Bytes go into the page as text, which it turns back into bytes.
       const bytes = body instanceof Uint8Array ? Buffer.from(body).toString('base64') : null;
-      const answer = await page.evaluate(async ([to, init, packed]) => {
-        try {
-          const response = await fetch(to, packed === null ? init : { ...init, body: Uint8Array.from(atob(packed), (c) => c.charCodeAt(0)) });
-          return { came: true as const, status: response.status, address: response.url, headers: Object.fromEntries(response.headers), text: await response.text() };
-        } catch (e) {
-          return { came: false as const, why: (e as Error).message }; // the browser would not send it
-        }
-      }, [address, { ...options, ...(typeof body === 'string' ? { body } : {}) }, bytes] as const);
-      return answer;
+      const init = { ...options, ...(typeof body === 'string' ? { body } : {}) };
+      const answer = mayCarry
+        ? await looked(address, init, bytes, as === 'bytes', options.headers, mayCarry)
+        : await page.evaluate(`(${inPage})(${JSON.stringify(address)}, ${JSON.stringify(init)}, ${JSON.stringify(bytes)}, ${as === 'bytes'})`) as Awaited<ReturnType<typeof inPage>>;
+      if (!answer.came) return answer;
+      const { packed: got, ...rest } = answer;
+      return got === null ? rest : { ...rest, bytes: new Uint8Array(Buffer.from(got, 'base64')) };
     },
-    async direct({ address, method, headers, body, credentials }) {
+    async direct({ address, method, headers, body, credentials, as, mayCarry }) {
       // With the name the browser gives itself.
       const agent = await page.evaluate(() => navigator.userAgent);
       const origin = originOf(address);
       const typed = body === undefined || Object.keys(headers).some((name) => name.toLowerCase() === 'content-type');
+      const carries = mayCarry ?? ((to: string) => originOf(to) === origin);
       let [verb, data] = [method, body === undefined ? undefined : Buffer.from(body)];
       try {
         for (let at = address, hop = 0; hop <= 20; hop++) {
           if (fence && !(await fence.allows(at))) { fence.kept(at, false); return { came: false, why: `${at} is not asked` }; }
+          // An empty header keeps the cookies of the profile out.
+          const own = { ...(typed || typeof body !== 'string' ? {} : { 'content-type': 'text/plain;charset=UTF-8' }), ...headers, ...(credentials === 'include' ? {} : { cookie: '' }) };
           const response = await context.request.fetch(at, {
             method: verb,
-            // An empty header keeps the cookies of the profile out.
-            headers: { ...(typed || typeof body !== 'string' ? {} : { 'content-type': 'text/plain;charset=UTF-8' }), ...headers, 'user-agent': agent, ...(credentials === 'include' ? {} : { cookie: '' }) },
+            headers: { ...(hop === 0 || carries(at) ? own : {}), 'user-agent': agent },
             ...(data === undefined ? {} : { data }), maxRedirects: 0, timeout: 60_000,
           });
           const next = response.headers().location;
           const to = next && response.status() >= 300 && response.status() < 400 ? new URL(next, at).href : null;
-          if (to && originOf(to) === origin) {
+          if (to && /^https?:/i.test(to)) {
             if (response.status() < 307 && verb !== 'HEAD') [verb, data] = ['GET', undefined];
-            at = to;
-            continue;
+            if (data === undefined || carries(to)) {
+              at = to;
+              continue;
+            }
           }
-          return { came: true, status: response.status(), address: to ?? response.url(), headers: response.headers(), text: await response.text() };
+          const content = as === 'bytes' ? { text: '', bytes: new Uint8Array(await response.body()) } : { text: await response.text() };
+          return { came: true, status: response.status(), address: to ?? response.url(), headers: response.headers(), ...content };
         }
         return { came: false, why: 'too many redirects' };
       } catch (e) {

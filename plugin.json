@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "concierge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A skill for coding agents: use the concierge command and its signed-in browser for a page that has no API or sits behind a sign-in.",
   "author": {
     "name": "Krzysztof Dudek",

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { ownScripts, parseConfig, withoutProfile } from '../../../shared/domain/config.ts';
+import { ownScripts, parseConfig, quietProfile, withoutProfile } from '../../../shared/domain/config.ts';
 import { isProfileName, keepsWindow, languageOf } from '../../domain/profile.ts';
 import type { Profiles } from '../../ports/profiles.ts';
 
@@ -74,6 +74,9 @@ export function diskProfiles(home: string, { timeMachine = process.platform === 
     },
     async keepsWindow(name) {
       return existsSync(config) && keepsWindow(parseConfig(await readFile(config, 'utf8'), config), name);
+    },
+    async quiet(name) {
+      return existsSync(config) && quietProfile(parseConfig(await readFile(config, 'utf8'), config), name);
     },
     async language() {
       return existsSync(config) ? languageOf(parseConfig(await readFile(config, 'utf8'), config)) : null;

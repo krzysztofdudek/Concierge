@@ -166,11 +166,17 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     if (armed && !allows(sends.method, address)) { held.push(request); return { request, response: null }; }
     await there('answer');
     const url = new URL(address);
-    computer.reached.push({ method: sends.method, address, command: pid, ...(sent.navigation ? { navigation: true } : {}), ...(sent.direct ? { direct: true } : {}), ...(body === undefined ? {} : { body }) });
     const headers = await request.headers();
+    // Another site answers anything; of the routes it keeps only those that lead on.
+    const elsewhere = (path: string): Response => {
+      const route = computer.site.routes[path];
+      const location = route && 'redirect' in route ? route.redirect : undefined;
+      return { status: location ? 302 : 200, type: 'application/json', body: '{}', headers: { 'content-type': 'application/json', ...(location ? { location } : {}) }, member: false };
+    };
+    computer.reached.push({ method: sends.method, address, headers, command: pid, ...(sent.navigation ? { navigation: true } : {}), ...(sent.direct ? { direct: true } : {}), ...(body === undefined ? {} : { body }) });
     const response: Response = url.origin === computer.origin || url.origin === computer.sibling
       ? answer(computer.site, { method: sends.method, path: url.pathname + url.search, headers, ...(body === undefined ? {} : { body }) }, computer)
-      : { status: 200, type: 'application/json', body: '{}', headers: { 'content-type': 'application/json' }, member: false };
+      : elsewhere(url.pathname);
     const cookie = response.headers['set-cookie']?.split(';')[0];
     if (cookie) cookies().set(url.origin, cookie);
     const answered: Answered = { ...request, status: response.status, type: response.type, challenge: response.headers['cf-mitigated'] ?? null, retryAfter: response.headers['retry-after'] ?? null, text: async () => response.body };
@@ -191,10 +197,14 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   }
 
   /** A navigation, followed through its redirects, and then what the page asks for by itself. */
+  /** A new navigation ends what the one before it still had to send. */
+  let navigations = 0;
+
   async function go(address: string, sends: Sends = { method: 'GET', path: address }): Promise<{ came: true } | { came: false; why: string }> {
     // As a real browser does for a page's own data: and blob:, and for a script that goes to a file.
     if (/^file:/.test(address) && fence) { fence.kept(address, true); return { came: false, why: 'net::ERR_BLOCKED_BY_CLIENT' }; }
-    if (/^(data|blob|file):/.test(address)) { now = { address, page: null, member: false, scrolled: false }; tab.address = address; return { came: true }; }
+    const mine = ++navigations;
+    if (/^(data|blob|file|about):/.test(address)) { now = { address, page: null, member: false, scrolled: false }; tab.address = address; return { came: true }; }
     if (![computer.origin, computer.elsewhere, computer.sibling].includes(originOf(address)) && !computer.names.has(new URL(address).hostname) && !/^(localhost|[\d.]+|\[[\da-f:]+\])$/.test(new URL(address).hostname)) return { came: false, why: 'net::ERR_NAME_NOT_RESOLVED' };
     let at = address;
     let how = sends;
@@ -207,8 +217,13 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       now = { address: at, page: response.page ?? null, member: response.member, scrolled: false };
       tab.address = at;
       for (const frame of response.page ? frames(response.page, at) : []) await send(frame.address, { method: 'GET', path: frame.address });
-      for (const one of response.page?.loads ?? []) await load(at, one);
-      for (const one of response.page?.worker ?? []) await send(new URL(one.path, at).href, one, { site: null });
+      const still = () => mine === navigations;
+      for (const one of response.page?.loads ?? []) if (still()) await load(at, one);
+      for (const one of response.page?.worker ?? []) if (still()) await send(new URL(one.path, at).href, one, { site: null });
+      if (response.page?.late && still()) {
+        await there('load');
+        for (const one of response.page.late) if (still()) await load(at, one);
+      }
       return { came: true };
     }
     return { came: false, why: 'net::ERR_TOO_MANY_REDIRECTS' };
@@ -247,41 +262,55 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   // The made-up site reads text, and so do the checks of a world.
   const read = (body: string | Uint8Array | undefined) => (body instanceof Uint8Array ? new TextDecoder().decode(body) : body);
 
-  async function ask({ address, method, headers, body, credentials, mode, redirect }: Ask) {
+  const content = ({ raw, body }: Response, as?: 'bytes') => (as === 'bytes'
+    ? { text: '', bytes: raw ?? new TextEncoder().encode(body) }
+    : { text: raw ? new TextDecoder().decode(raw) : body });
+
+  async function ask({ address, method, headers, body, credentials, mode, as, mayCarry }: Ask) {
     await there('ask');
     const answeredWith = question(address);
-    let at = address;
+    let [at, verb, data] = [address, method, read(body)];
+    // A name that is reserved to lead nowhere.
+    if (new URL(at).hostname.endsWith('.invalid')) return { came: false as const, why: 'net::ERR_NAME_NOT_RESOLVED' };
+    if (originOf(at) !== originOf(now.address) && computer.closedToPages.has(new URL(at).pathname)) return { came: false as const, why: 'the site does not let a page ask it', unallowed: true };
     for (let hop = 0; hop < 5; hop++) {
+      const away = hop > 0 && !!mayCarry && !mayCarry(at);
+      if (away && data !== undefined) return { came: false as const, why: 'kept back' };
       const cross = originOf(at) !== originOf(now.address);
       if (cross && mode === 'same-origin') return { came: false as const, why: 'the request may not leave the site' };
-      const sent = credentials === 'include' || !cross ? headers : { ...headers, cookie: '' };
-      const { response } = await send(at, { method, path: at, headers: sent }, body === undefined ? {} : { body: read(body)! });
+      const given = away ? {} : headers;
+      const sent = credentials === 'include' || !cross ? given : { ...given, cookie: '' };
+      const { response } = await send(at, { method: verb, path: at, headers: sent }, data === undefined ? {} : { body: data });
       if (!response) return { came: false as const, why: 'held back' };
       const next = response.headers.location;
       if (!next) {
         answeredWith(response.status, response.headers['retry-after'] ?? null);
-        return { came: true as const, status: response.status, address: at, headers: response.headers, text: response.body };
+        return { came: true as const, status: response.status, address: at, headers: response.headers, ...content(response, as) };
       }
-      if (redirect === 'error') return { came: false as const, why: 'a redirect' };
       at = new URL(next, at).href;
+      if (response.status < 307 && verb !== 'HEAD') [verb, data] = ['GET', undefined];
     }
     return { came: false as const, why: 'too many redirects' };
   }
 
-  async function direct({ address, method, headers, body, credentials }: Ask) {
+  async function direct({ address, method, headers, body, credentials, as, mayCarry }: Ask) {
     await there('ask');
     const answeredWith = question(address);
-    let at = address;
+    const carries = mayCarry ?? ((to: string) => originOf(to) === originOf(address));
+    let [at, verb, data] = [address, method, read(body)];
     for (let hop = 0; hop < 5; hop++) {
-      const sent = credentials === 'include' ? headers : { ...headers, cookie: '' };
-      const { response, kept } = await send(at, { method, path: at, headers: sent }, { ...(body === undefined ? {} : { body: read(body)! }), quiet: true, direct: true });
+      const sent = hop > 0 && !carries(at) ? {} : credentials === 'include' ? headers : { ...headers, cookie: '' };
+      const { response, kept } = await send(at, { method: verb, path: at, headers: sent }, { ...(data === undefined ? {} : { body: data }), quiet: true, direct: true });
       if (kept) { fence!.kept(at, false); return { came: false as const, why: 'kept back' }; }
       if (!response) return { came: false as const, why: 'held back' };
       const next = response.headers.location;
       const to = next ? new URL(next, at).href : null;
-      if (to && originOf(to) === originOf(address)) { at = to; continue; }
+      if (to && /^https?:/i.test(to)) {
+        if (response.status < 307 && verb !== 'HEAD') [verb, data] = ['GET', undefined];
+        if (data === undefined || carries(to)) { at = to; continue; }
+      }
       answeredWith(response.status, response.headers['retry-after'] ?? null);
-      return { came: true as const, status: response.status, address: to ?? at, headers: response.headers, text: response.body };
+      return { came: true as const, status: response.status, address: to ?? at, headers: response.headers, ...content(response, as) };
     }
     return { came: false as const, why: 'too many redirects' };
   }
@@ -314,6 +343,13 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       return go(address);
     },
     async settled() { await there('settle'); },
+    async leaveWith(request) {
+      const headers = await request.headers();
+      await there('leave');
+      await go('about:blank');
+      await this.close();
+      return headers;
+    },
     address: () => now.address,
     async title() { await there(); return now.page?.title ?? ''; },
     async text() { await there(); return { text: textOf(), missing: [] }; },

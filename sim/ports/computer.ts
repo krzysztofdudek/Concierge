@@ -10,7 +10,7 @@ export type SimBrowser = { pid: number; profile: string; window: boolean; alive:
 export type SimProfile = { cookies: Map<string, string>; state: BrowserState | null; unsigned?: boolean; link?: string };
 type Half = (tools: Record<string, unknown>) => unknown;
 export type Script = { about: string | null; outside?: boolean; run(tools: Record<string, unknown>): unknown; writer?: { plan: Half; change: Half } };
-export type Reached = { method: string; address: string; command: number; navigation?: boolean; direct?: boolean; body?: string };
+export type Reached = { method: string; address: string; command: number; navigation?: boolean; direct?: boolean; body?: string; headers?: Record<string, string> };
 /** A question of a command itself, from `call` or for a file, with what the site said about the next one. */
 export type Question = { command: number; site: string; at: number; answered?: number; notBefore?: number };
 export type Place = Ticket & { id: number };
@@ -51,6 +51,8 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     /** The folders that are a profile's alone, by their path. */
     scriptFolders: new Map<string, Map<string, Script>>(),
     reached: [] as Reached[],
+    /** The paths of another site that lets no page ask it. */
+    closedToPages: new Set<string>(),
     /** Its lid is shut: nothing on it goes on, and nothing gets to it. */
     asleep: false,
     /** What hands out messages that came while it could not take them. */

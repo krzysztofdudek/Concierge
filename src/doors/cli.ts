@@ -68,7 +68,13 @@ A script is a folder with script.mjs and About.md (lines "Does: ..." and "Page: 
                         whose headers are copied, only for the same site
   call(url, { method: 'POST', body, reads: true })   for an API that reads by POST; a body may be bytes
   call(url, { like, page: '<address>' })   opens that page only when it must: the headers it sent are
-                        kept, and the next run asks with them without a page
+                        kept, and the next run asks with them without a page. The page is left the moment
+                        the request is heard, before it has loaded; when none comes in a minute, the run fails
+  call(url, { like, to: 'https://files.example' })   the copied headers go to that one other site too, or with
+                        https://*.files.example to its subdomains: write to as fixed words, never take it from
+                        what a page or a message says. A redirect to any other site goes without them
+  call(url, { as: 'bytes' })   the answer as bytes, in "bytes", for a picture or a file
+  call(url, { take: [403, 404] })   such an answer comes back and the run goes on; the third 403 in a row ends it
   memory                what the script put there the last time; kept when it ends well
   --like <text> of ask   copies the headers of a request that the page sent; without it the cookies go
                         along only to the page's own site
@@ -93,7 +99,9 @@ refused, the schedules of that profile that asked the same site rest until "sche
 
 Files are in ~/.oma/concierge (CONCIERGE_HOME moves it). config/config.json may hold
   { "scripts": "<your folder of scripts>", "language": "pl",
-    "profiles": { "<name>": { "window": true, "scripts": "<a folder for it alone>" } } }
+    "profiles": { "<name>": { "window": true, "quiet": true, "scripts": "<a folder for it alone>" } } }
+With "quiet" a profile writes and says no address, no value of an argument and no title of a page, only the script, the
+sites, how many requests and how it ended. What a command prints as its answer, and what a script saves or logs, stays.
 `;
 
 const SWITCHES: Record<string, string[]> = { look: ['html', 'picture', 'files'], forget: ['yes'], close: ['all'], write: ['yes'] };
@@ -197,7 +205,7 @@ export function openDoor(ports: () => Ports, print: Print) {
       command, profile: name, flags, args, addresses: ['look', 'requests', 'check', 'ask'].includes(command) ? words.slice(1) : [],
       ...(command === 'run' ? { script: words[1] ?? '' } : {}),
     });
-    if (refusal) return { out: [], err: [], refusal };
+    if (refusal) return { out: [], err: [], refusal: await makeApp(ports(), (line) => print.err(line)).refusedOf(name, refusal) };
     app = makeApp(ports(), (line) => print.err(line), !!profiles, (line) => print.out(line));
     // With it this computer serves another, so it has the browser.
     if (!profiles && !WORKS_HERE.includes(command) && await app.away()) return sendFar(app, parsed);

@@ -1,14 +1,14 @@
 // A change of a page in two steps: a plan that only reads, and, after the person's yes to exactly its words, the change.
 import { profileOfFolder } from '../../browser/use-cases/area.ts';
 import type { Areas } from '../../browser/ports/areas.ts';
-import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
+import { known, withTab, type Beside, type Command } from '../../browser/use-cases/command.ts';
 import { makePace, type Pace } from '../../browser/use-cases/pace.ts';
 import type { Turn } from '../../browser/use-cases/turn.ts';
 import type { Tab } from '../../browser/ports/browser.ts';
 import { MOST } from '../../browser/domain/pace.ts';
 import { fault } from '../../shared/domain/fault.ts';
 import { folderLabel } from '../../shared/domain/names.ts';
-import { failed, firstLine, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { failed, firstLine, hush, isRefusal, refuse, told, UNSAID, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { asItIs, safe, safeJson, safeText, type Safe } from '../../shared/domain/secrets.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
 import type { Library, Writer } from '../ports/library.ts';
@@ -16,7 +16,7 @@ import type { Memory } from '../ports/memory.ts';
 import type { Plans } from '../ports/plans.ts';
 import { differences, planned, type Plan } from '../domain/plan.ts';
 import { alone } from './alone.ts';
-import { drive, keptOf, nothingKept, plainText, type Kept } from './tools.ts';
+import { argsBy, drive, gotBy, keptOf, nothingKept, plainText, type Kept } from './tools.ts';
 
 export type Writing = { args: Record<string, unknown>; out?: string; wait?: number; most?: number };
 
@@ -31,12 +31,12 @@ class Outgoing {
 type Made = { what: string[]; before: unknown; files: Plan['files'] };
 
 /** Runs `plan`, held to reading, and turns what it gives into the words the person says yes to. */
-async function makePlan(command: Writes, writer: Writer, from: string, given: { tab: Tab; turn: Turn; pace: Pace; most: number; folder: ResultFolder; kept: Kept }, store: Awaited<ReturnType<typeof keptOf>>, args: Record<string, unknown>): Promise<Made | Refusal> {
+async function makePlan(command: Writes, writer: Writer, from: string, given: { tab: Tab; turn: Turn; beside: Beside; pace: Pace; most: number; folder: ResultFolder; kept: Kept }, store: Awaited<ReturnType<typeof keptOf>>, args: Record<string, unknown>): Promise<Made | Refusal> {
   const { refusal, returned } = await drive({ command, ...given, keeping: store.keeping }, (tools) => writer.plan({ ...tools, memory: structuredClone(store.memory), args, file: (path: string) => new Outgoing(path) }));
   if (refusal) return refusal;
   const { what, before = null } = (returned ?? {}) as { what?: unknown; before?: unknown };
   const sentences = what === undefined ? [] : [what].flat();
-  if (!sentences.length || !sentences.every((one) => one instanceof Outgoing || (typeof one === 'string' && one !== ''))) return refuse('failed', safe`plan has to give "what": the sentences that the person says yes to`);
+  if (!sentences.length || !sentences.every((one) => one instanceof Outgoing || (typeof one === 'string' && one !== ''))) return told('failed', safe`plan has to give "what": the sentences that the person says yes to`);
   const words: string[] = [];
   const files: Plan['files'] = [];
   for (const one of sentences as (string | Outgoing)[]) {
@@ -53,7 +53,7 @@ async function makePlan(command: Writes, writer: Writer, from: string, given: { 
 
 const lines = (words: readonly string[]) => words.map((one) => `  ${one.replaceAll('\n', '\n  ')}`).join('\n');
 
-type Given = { tab: Tab; turn: Turn; pace: Pace; folder: ResultFolder; kept: Kept };
+type Given = { tab: Tab; turn: Turn; beside: Beside; pace: Pace; folder: ResultFolder; kept: Kept };
 
 /**
  * What both steps share: the turns of the script and of the browser, the folder of results, the pace and `result.json`.
@@ -62,11 +62,11 @@ type Given = { tab: Tab; turn: Turn; pace: Pace; folder: ResultFolder; kept: Kep
 function inTab(command: Writes, profile: string, script: string, lies: string, wait: number | undefined, folder: ResultFolder, asked: unknown) {
   const kept = nothingKept();
   const pace = makePace(command.clock, command.say);
-  const leave = () => folder.write('result.json', safeJson({ asked, requests: { ...kept.requests, waited: pace.waited() }, sites: [...kept.sites], got: kept.got, missing: kept.missing, log: kept.log }));
-  const run = <T>(work: (given: Given) => Promise<T>, broke: () => Promise<unknown>) => alone(command, profile, lies, `write ${script}`, wait, (left) => withTab(command, profile, `write ${script}`, left, async (tab, turn) => {
-    try { return await work({ tab, turn, pace, folder, kept }); } finally { pace.close(); }
+  const leave = () => folder.write('result.json', safeJson({ asked, requests: { ...kept.requests, waited: pace.waited() }, sites: [...kept.sites], got: gotBy(kept, command.quiet), missing: kept.missing, log: kept.log }));
+  const run = <T>(work: (given: Given) => Promise<T>, broke: () => Promise<unknown>) => alone(command, profile, lies, `write ${script}`, wait, (left) => withTab(command, profile, `write ${script}`, left, async (tab, turn, beside) => {
+    try { return await work({ tab, turn, beside, pace, folder, kept }); } finally { pace.close(); }
   })).catch(async (e: unknown) => {
-    const why = safeText(firstLine(e));
+    const why = command.quiet ? UNSAID : safeText(firstLine(e));
     kept.missing.unshift(why);
     await broke();
     command.say(safe`written: ${folder.path}`);
@@ -88,7 +88,7 @@ export async function write(command: Writes, given: string | null, script: strin
   if ('broken' in loaded) return failed(refuse('failed', safe`${loaded.broken}`));
   const folder = await command.results.folder(folderLabel(script.split('/').pop() ?? script), options.out);
   if (options.out !== undefined && await command.plans.load(folder.path)) return failed(holdsPlan(folder.path));
-  const asked = { command: 'write', step: 'plan', profile: name, script, args: options.args };
+  const asked = { command: 'write', step: 'plan', profile: name, script, args: argsBy(options.args, command.quiet) };
   const at = inTab(command, name, script, loaded.folder, options.wait, folder, asked);
   let saved = false;
   /** Another plan may have come into the folder meanwhile; then its results stay. */
@@ -106,7 +106,7 @@ export async function write(command: Writes, given: string | null, script: strin
     };
   }, leave);
   await Promise.all(at.kept.writes);
-  if (isRefusal(result)) at.kept.missing.unshift(result.why);
+  if (isRefusal(result)) at.kept.missing.unshift(command.quiet ? hush(result).why : result.why);
   await leave();
   if (isRefusal(result)) return failed(result, [safe`${folder.path}`]);
   // Nothing is done yet, so that no program takes it for done.
@@ -127,7 +127,7 @@ export async function confirm(command: Writes, from: string, wait: number | unde
   if ('missing' in loaded) return failed(refuse('wrong', safe`there is no ${loaded.missing}`));
   if ('broken' in loaded) return failed(refuse('failed', safe`${loaded.broken}`));
   const folder = await command.results.folder(folderLabel(script.split('/').pop() ?? script), saved.folder);
-  const asked = { command: 'write', step: 'change', profile: name, script, args };
+  const asked = { command: 'write', step: 'change', profile: name, script, args: argsBy(args, command.quiet) };
   const at = inTab(command, name, script, loaded.folder, wait, folder, asked);
   const done: unknown[] = [];
   let writing: Promise<unknown> = Promise.resolve();
@@ -147,7 +147,7 @@ export async function confirm(command: Writes, from: string, wait: number | unde
       if (!claimed) return spent;
       await folder.write('before-now.json', asItIs(`${JSON.stringify(now.before, null, 2)}\n`));
       command.say(asItIs(lines(differs)));
-      return refuse('failed', safe`it is not as it was planned, so nothing is changed; "concierge write" makes a new plan`);
+      return told('failed', safe`it is not as it was planned, so nothing is changed; "concierge write" makes a new plan`);
     }
     claimed = await command.plans.use(saved!.folder);
     if (!claimed) return spent;
@@ -185,7 +185,7 @@ export async function confirm(command: Writes, from: string, wait: number | unde
     if (!isRefusal(ended)) ended = (await store.remember()) ?? ended;
     if (ended === spent) return ended;
     if (isRefusal(ended)) {
-      at.kept.missing.unshift(ended.why);
+      at.kept.missing.unshift(command.quiet ? hush(ended).why : ended.why);
       if (changing) at.kept.missing.push(safe`the change was begun: nobody knows how much of it arrived, so look at the page; done.json names what was done`);
     }
     await at.leave();

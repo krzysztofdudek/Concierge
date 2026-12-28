@@ -1,5 +1,5 @@
 import { leadsAway } from '../../shared/domain/address.ts';
-import { safe, type Safe } from '../../shared/domain/secrets.ts';
+import { safe, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import { refuse, type Refusal } from '../../shared/domain/refusal.ts';
 import { judge, judgeOwn } from '../domain/answer.ts';
 import type { Answered, Tab } from '../ports/browser.ts';
@@ -61,7 +61,7 @@ export function watch(tab: Tab): Watch {
 
 export async function openPage(tab: Tab, address: string, seen: Watch): Promise<Refusal | null> {
   const opened = await tab.open(address);
-  if (!opened.came) return seen.refusal() ?? refuse('failed', safe`${address} did not open: ${opened.why}`);
+  if (!opened.came) return seen.refusal() ?? { ...refuse('failed', safe`${address} did not open: ${opened.why}`), hushed: safe`a page did not open: ${sitesOnly(address)}` };
   await tab.settled();
   return seen.refusal() ?? leadsAway(tab.address()) ?? judge(address, tab.address(), null);
 }

@@ -15,7 +15,7 @@ export async function signIn(command: Command, name: string, addresses: string[]
     for (const address of addresses) {
       const tab = await session.tab();
       const opened = await tab.open(address);
-      if (!opened.came) command.say(safe`${opened.why}`);
+      if (!opened.came) command.say(command.quiet ? safe`a page did not open` : safe`${opened.why}`);
     }
     await ready.tidy();
   } finally {

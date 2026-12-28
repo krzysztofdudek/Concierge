@@ -1,6 +1,6 @@
 import { keepsWindow, languageOf } from '../../../src/browser/domain/profile.ts';
 import type { Profiles } from '../../../src/browser/ports/profiles.ts';
-import { ownScripts, withoutProfile } from '../../../src/shared/domain/config.ts';
+import { ownScripts, quietProfile, withoutProfile } from '../../../src/shared/domain/config.ts';
 import type { Computer } from '../computer.ts';
 
 export const simulatedProfiles = (computer: Computer, pid: number): Profiles => {
@@ -33,6 +33,10 @@ export const simulatedProfiles = (computer: Computer, pid: number): Profiles => 
     async keepsWindow(name) {
       await computer.gate(pid);
       return keepsWindow(computer.config, name);
+    },
+    async quiet(name) {
+      await computer.gate(pid);
+      return quietProfile(computer.config, name);
     },
     async language() {
       await computer.gate(pid);

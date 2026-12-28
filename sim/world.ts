@@ -10,6 +10,9 @@ import { simulatedBrowser } from './ports/browser/browser.ts';
 import { simulatedProfiles } from './ports/browser/profiles.ts';
 import { simulatedQueue } from './ports/browser/queue.ts';
 import type { Site } from './ports/browser/site.ts';
+
+/** The bytes of the made-up website's photo, for what a test expects. */
+export { binaryOf } from './ports/browser/site.ts';
 import { makeComputer, type Script } from './ports/computer.ts';
 import { simulatedProgram } from './ports/shared/program.ts';
 import { diedOn, makeNet, simulatedWire, type Net } from './ports/far/wire.ts';
@@ -23,6 +26,8 @@ import { simulatedResults } from './ports/shared/results.ts';
 export type WorldDescription = { name: string; site: Site; origin: string; elsewhere: string; sibling: string; secrets: readonly string[];
   /** Names, besides `localhost` and the loopback addresses, that lead to this computer. */
   here: readonly string[];
+  /** The value of a header that the site's pages send themselves, and that a script may copy. */
+  copied: string;
   /** The folder the commands run in, under the home of the person, and the cards of the areas there. */
   folder: string; areas: readonly { name: string; recognise: { folders?: string[]; repositories?: string[] } }[] };
 
@@ -71,6 +76,8 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
   /** What each learned script said that it reads. */
   const scriptReads = new Map<string, string[]>();
   const secrets = [...description.secrets];
+  /** The other sites that each learned script names for the headers it copies. */
+  const scriptTo = new Map<string, string[]>();
 
   if (saved) {
     computer.config = saved.config ?? null;
@@ -217,6 +224,13 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
       const said = pathname === '/api/list' ? `"${(JSON.parse(body) as { name: string }).name}"` : `"${searchParams.get('name')}", ${new TextEncoder().encode(body).length} bytes`;
       if (!words.includes(said)) found.push(`${said} went out, and the plan said: ${words}`);
     }
+    for (const { address, headers = {}, command } of computer.reached) {
+      if (!Object.values(headers).includes(description.copied)) continue;
+      const argv = commands.find((one) => one.pid === command)?.argv ?? [];
+      const named = scriptTo.get(argv[2] ?? '') ?? scriptTo.get(argv[1] ?? '') ?? [];
+      const origin = new URL(address).origin;
+      if (![description.origin, description.sibling, ...named].includes(origin)) found.push(`a copied header reached ${origin}, which neither the page nor the script named`);
+    }
     const printed = commands.map((one) => one.out + one.err).join('');
     const kept = [...computer.results.values()].flatMap((files) => [...files.values()]).map((data) => (typeof data === 'string' ? data : new TextDecoder().decode(data))).join('');
     for (const secret of secrets) if (printed.includes(secret) || kept.includes(secret)) found.push(`the secret ${secret} was printed or saved`);
@@ -316,11 +330,12 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     release: (operation: string) => move({ release: operation }),
     reached: (operation: string) => pace.reached(operation),
     /** A script that the person has learned, with what it says that it reads. */
-    learn(name: string, script: Script['run'], { about = null as string | null, reads = [] as string[], folder = null as string | null, outside = false } = {}) {
+    learn(name: string, script: Script['run'], { about = null as string | null, reads = [] as string[], to = [] as string[], folder = null as string | null, outside = false } = {}) {
       let into = computer.scripts;
       if (folder !== null) computer.scriptFolders.set(folder, into = computer.scriptFolders.get(folder) ?? new Map());
       into.set(name, { about, outside, run: script });
       scriptReads.set(name, reads);
+      scriptTo.set(name, to);
     },
     browsers: running,
     tabs: (name = 'home') => running(name).flatMap((one) => one.tabs).length,

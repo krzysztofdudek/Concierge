@@ -5,13 +5,13 @@ import { makePace } from '../../browser/use-cases/pace.ts';
 import { MOST } from '../../browser/domain/pace.ts';
 import { fault } from '../../shared/domain/fault.ts';
 import { folderLabel } from '../../shared/domain/names.ts';
-import { done, failed, firstLine, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { done, failed, firstLine, isRefusal, hush, refuse, UNSAID, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, safeJson, safeText } from '../../shared/domain/secrets.ts';
 import type { Results } from '../../shared/ports/results.ts';
 import type { Library } from '../ports/library.ts';
 import type { Memory } from '../ports/memory.ts';
 import { alone } from './alone.ts';
-import { drive, keptOf, nothingKept } from './tools.ts';
+import { argsBy, drive, gotBy, keptOf, nothingKept } from './tools.ts';
 
 export type Run = { args: Record<string, unknown>; out?: string; wait?: number; most?: number };
 
@@ -30,18 +30,18 @@ export async function run(command: Command & { results: Results; library: Librar
   const folder = await command.results.folder(folderLabel(script.split('/').pop() ?? script), options.out);
   const kept = nothingKept();
   let returned: unknown;
-  const asked = { command: 'run', profile: name, script, args: options.args };
+  const asked = { command: 'run', profile: name, script, args: argsBy(options.args, command.quiet) };
   const pace = makePace(command.clock, command.say);
-  const leave = () => folder.write('result.json', safeJson({ asked, requests: { ...kept.requests, waited: pace.waited() }, sites: [...kept.sites], got: kept.got, missing: kept.missing, returned: plain(returned), log: kept.log }));
+  const leave = () => folder.write('result.json', safeJson({ asked, requests: { ...kept.requests, waited: pace.waited() }, sites: [...kept.sites], got: gotBy(kept, command.quiet), missing: kept.missing, returned: plain(returned), log: kept.log }));
 
   const lies = 'folder' in loaded ? loaded.folder : script;
   const ran = 'broken' in loaded ? refuse('failed', safe`${loaded.broken}`) : await alone(command, name, lies, `run ${script}`, options.wait, async (left): Promise<Refusal | null> => {
     // Read once the turn is there, so that it holds what the run before has kept.
     let store!: Awaited<ReturnType<typeof keptOf>>;
-    const done = await withTab(command, name, `run ${script}`, left, async (tab, turn): Promise<Refusal | null> => {
+    const done = await withTab(command, name, `run ${script}`, left, async (tab, turn, beside): Promise<Refusal | null> => {
       store = await keptOf(command.memory, name, lies);
       try {
-        const driven = await drive({ command, tab, turn, pace, most: options.most ?? MOST, folder, kept, keeping: store.keeping }, (tools) => loaded.run({ ...tools, memory: store.memory, args: options.args }));
+        const driven = await drive({ command, tab, turn, beside, pace, most: options.most ?? MOST, folder, kept, keeping: store.keeping }, (tools) => loaded.run({ ...tools, memory: store.memory, args: options.args }));
         returned = driven.returned;
         return driven.refusal;
       } finally {
@@ -52,7 +52,7 @@ export async function run(command: Command & { results: Results; library: Librar
     // A file that could not be saved is what the run did not do, whatever else the script did after it.
     return kept.unsaved[0] ?? done ?? await store.remember();
   }).catch(async (e: unknown) => {
-    const why = safeText(firstLine(e));
+    const why = command.quiet ? UNSAID : safeText(firstLine(e));
     kept.missing.unshift(why);
     await leave();
     command.say(safe`written: ${folder.path}`);
@@ -63,7 +63,7 @@ export async function run(command: Command & { results: Results; library: Librar
   const result: Refusal | null = kept.unsaved[0] ?? ran;
   const missing = (returned as { missing?: unknown } | null | undefined)?.missing;
   if (Array.isArray(missing)) kept.missing.push(...missing);
-  if (isRefusal(result)) kept.missing.unshift(result.why);
+  if (isRefusal(result)) kept.missing.unshift(command.quiet ? hush(result).why : result.why);
   await leave();
   const out = [safe`${folder.path}`];
   return isRefusal(result) ? failed(result, out) : done(out);

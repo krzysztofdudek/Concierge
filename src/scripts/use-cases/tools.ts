@@ -1,25 +1,30 @@
 // What a script gets, in a tab, in its profile's turn: the same for `run` and for both halves of `write`.
 import type { Fence } from '../../browser/use-cases/fence.ts';
 import { call, type CallOptions, type Keeping, type Kept as KeptHeaders } from '../../browser/use-cases/call.ts';
-import type { Command } from '../../browser/use-cases/command.ts';
+import type { Beside, Command } from '../../browser/use-cases/command.ts';
 import type { Pace } from '../../browser/use-cases/pace.ts';
-import { scrollThrough } from '../../browser/use-cases/scroll.ts';
+import { hearAndLeave } from '../../browser/use-cases/leave.ts';
 import type { Turn } from '../../browser/use-cases/turn.ts';
-import { openPage, watch, type Watch } from '../../browser/use-cases/watch.ts';
+import { watch, type Watch } from '../../browser/use-cases/watch.ts';
 import type { Heard, Tab } from '../../browser/ports/browser.ts';
 import { isWebAddress, leadsAway } from '../../shared/domain/address.ts';
 import { isPlainName } from '../../shared/domain/names.ts';
-import { firstLine, refuse, type Refusal } from '../../shared/domain/refusal.ts';
-import { asItIs, safe, safeText, safeUrl, type Safe } from '../../shared/domain/secrets.ts';
+import { firstLine, refuse, told, type Refusal } from '../../shared/domain/refusal.ts';
+import { asItIs, safe, safeText, safeUrl, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import { stop } from '../../shared/domain/stop.ts';
 import type { ResultFolder } from '../../shared/ports/results.ts';
 import type { Memory } from '../ports/memory.ts';
 
 type Sent = { sent: number; sites: Record<string, number> };
 /** What a run of a script leaves for its `result.json`. */
-export type Kept = { requests: Sent; sites: Set<string>; got: unknown[]; missing: unknown[]; log: Safe[]; writes: Promise<unknown>[]; unsaved: Refusal[] };
+export type Kept = { requests: Sent; sites: Set<string>; got: unknown[]; missing: unknown[]; log: Safe[]; writes: Promise<unknown>[]; unsaved: Refusal[]; forbidden: { inARow: number } };
 
-export const nothingKept = (): Kept => ({ requests: { sent: 0, sites: {} }, sites: new Set(), got: [], missing: [], log: [], writes: [], unsaved: [] });
+export const nothingKept = (): Kept => ({ requests: { sent: 0, sites: {} }, sites: new Set(), got: [], missing: [], log: [], writes: [], unsaved: [], forbidden: { inARow: 0 } });
+
+/** `got` of `result.json`: a quiet profile counts its requests and names none. */
+export const gotBy = (kept: Kept, quiet: boolean | undefined) => (quiet ? kept.got.filter((one) => !(one as { call?: unknown }).call) : kept.got);
+/** What the person asked a script with: a quiet profile keeps the values. */
+export const argsBy = (args: Record<string, unknown>, quiet: boolean | undefined) => (quiet ? Object.keys(args) : args);
 
 export function plainText(value: unknown): string | null {
   try { return JSON.stringify(value) ?? null; } catch {
@@ -60,7 +65,7 @@ export async function keptOf(store: Memory, profile: string, script: string) {
 
 export type Drive = {
   command: Command;
-  tab: Tab; turn: Turn; pace: Pace; most: number;
+  tab: Tab; turn: Turn; beside: Beside; pace: Pace; most: number;
   folder: ResultFolder; kept: Kept;
   keeping: Pick<Keeping, 'get' | 'set'> & { drop(): Promise<void> };
   /** The script does what the person said yes to: what it sends need not only read. */
@@ -68,8 +73,9 @@ export type Drive = {
 };
 
 /** Runs one function of a script in the tab. A refusal comes back; what it returned, when there is none. */
-export async function drive({ command, tab, turn, pace, most, folder, kept, keeping, changes }: Drive, script: (tools: Record<string, unknown>) => unknown): Promise<{ refusal: Refusal | null; returned?: unknown }> {
+export async function drive({ command, tab, turn, beside, pace, most, folder, kept, keeping, changes }: Drive, script: (tools: Record<string, unknown>) => unknown): Promise<{ refusal: Refusal | null; returned?: unknown }> {
   const sent: Heard[] = [];
+  const lacks = (missing: readonly Safe[]) => kept.missing.push(...(command.quiet ? missing.map(sitesOnly) : missing));
   const listened = tab.listen({
     asked(request) {
       sent.push(request);
@@ -77,14 +83,23 @@ export async function drive({ command, tab, turn, pace, most, folder, kept, keep
     },
   });
   const seen = watch(tab);
-  const opening = async (address: string, like: string) => {
-    const from = sent.length;
-    const stopped = await openPage(tab, address, seen);
-    if (stopped || sent.slice(from).some((one) => one.address.includes(like))) return stopped;
-    await scrollThrough(tab);
-    return seen.refusal();
-  };
-  const tools = toolsOf({ tab, turn, seen, sent, folder, kept, say: command.say, pace, most, fence: command.fence, changes, keeping: { ...keeping, opened: new Set(), open: opening } });
+  /** What the page that is only heard sends and lacks counts like the script's own. */
+  const hear = (page: string, like: string, fits: (address: string) => boolean) => beside(async (aside) => {
+    const listened = aside.listen({
+      asked(request) {
+        if (request.navigation && isWebAddress(request.address)) kept.sites.add(new URL(request.address).origin);
+      },
+    });
+    const watched = watch(aside);
+    try {
+      return await hearAndLeave(command.clock, aside, watched, page, like, fits);
+    } finally {
+      listened();
+      lacks(watched.missing);
+      watched.stop();
+    }
+  });
+  const tools = toolsOf({ quiet: command.quiet, tab, turn, seen, sent, folder, kept, say: command.say, pace, most, fence: command.fence, changes, keeping: { ...keeping, opened: new Set(), hear } });
   const over = async (refusal: Refusal | null) => {
     if (refusal?.refused === 'refused' || refusal?.refused === 'signed-out') await keeping.drop();
     return refusal;
@@ -101,14 +116,14 @@ export async function drive({ command, tab, turn, pace, most, folder, kept, keep
     return { refusal: await over(tools.stopped() ?? refuse('failed', safe`${firstLine(e)}`)) };
   } finally {
     listened();
-    kept.missing.push(...seen.missing);
+    lacks(seen.missing);
     seen.stop();
   }
 }
 
-type Given = { tab: Tab; turn: Turn; seen: Watch; sent: Heard[]; folder: ResultFolder; kept: Kept; say(line: Safe): void; pace: Pace; most: number; fence: Fence | undefined; keeping: Keeping; changes: boolean | undefined };
+type Given = { tab: Tab; turn: Turn; seen: Watch; sent: Heard[]; folder: ResultFolder; kept: Kept; say(line: Safe): void; pace: Pace; most: number; fence: Fence | undefined; keeping: Keeping; changes: boolean | undefined; quiet: boolean | undefined };
 
-function toolsOf({ tab, turn, seen, sent, folder, kept, say, pace, most, fence, keeping, changes }: Given) {
+function toolsOf({ tab, turn, seen, sent, folder, kept, say, pace, most, fence, keeping, changes, quiet }: Given) {
   let refusal: Refusal | null = null;
   const stopped = () => refusal ?? seen.refusal();
   const check = () => { const now = stopped(); if (now) throw stop(now); };
@@ -118,7 +133,7 @@ function toolsOf({ tab, turn, seen, sent, folder, kept, say, pace, most, fence, 
   const sending = (address: string) => {
     // A call that stood in line may find the run ended.
     check();
-    if (kept.requests.sent >= most) end(refuse('failed', safe`the run sent ${most} requests, the most it may; --most <n> raises it`));
+    if (kept.requests.sent >= most) end(told('failed', safe`the run sent ${most} requests, the most it may; --most <n> raises it`));
     const site = new URL(address).origin;
     kept.sites.add(site);
     kept.requests.sent++;
@@ -128,13 +143,14 @@ function toolsOf({ tab, turn, seen, sent, folder, kept, say, pace, most, fence, 
 
   async function ask(url: string, options?: CallOptions) {
     check();
-    const got = await call({ tab, seen, sent, pace, fence, sending, came, keeping, changes }, url, options);
+    const got = await call({ tab, seen, sent, pace, fence, sending, came, keeping, changes, forbidden: kept.forbidden, quiet }, url, options);
     if ('no' in got) {
       if (got.ends) return end(got.no);
       throw stop(got.no);
     }
-    const { status, headers, url: at, text } = got;
-    return { status, headers, url: at, text, ok: status >= 200 && status < 300, json: () => JSON.parse(text) };
+    const { status, headers, url: at, text, bytes } = got;
+    const about = { status, headers, url: at, ok: status >= 200 && status < 300 };
+    return bytes ? { ...about, bytes } : { ...about, text, json: () => JSON.parse(text) };
   }
 
   // One at a time where a page may be opened: two would navigate the one tab under each other.
@@ -177,7 +193,7 @@ function toolsOf({ tab, turn, seen, sent, folder, kept, say, pace, most, fence, 
   };
   /** What the script still does after this goes nowhere. */
   const lose = () => {
-    refusal ??= seen.refusal() ?? refuse('failed', safe`the tab of the script is gone: it, its window or the browser was closed while the script ran`);
+    refusal ??= seen.refusal() ?? told('failed', safe`the tab of the script is gone: it, its window or the browser was closed while the script ran`);
   };
   return { tools, stopped, lose };
 }

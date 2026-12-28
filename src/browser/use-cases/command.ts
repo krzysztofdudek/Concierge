@@ -15,6 +15,8 @@ export const DEFAULT_WAIT_MIN = 60;
 export type Command = {
   clock: Clock; profiles: Profiles; queue: Queue; browser: Browser; say(line: Safe): void;
   tabs: Set<Tab>; turns: Set<Turn>;
+  /** Set once the profile of the command is known to be a quiet one. */
+  quiet?: boolean;
   /** Set once the command is told to stop from outside. */
   stopping?: boolean;
   /** Set when another computer asked for the command. */
@@ -41,6 +43,7 @@ export async function known(command: Command, name: string): Promise<Refusal | n
   const bad = badName(name);
   if (bad) return bad;
   if (!(await command.profiles.has(name))) return noProfile(name);
+  command.quiet ||= await command.profiles.quiet(name);
   const warning = await command.profiles.mend(name);
   if (warning) command.say(safe`${warning}`);
   return null;
@@ -86,8 +89,11 @@ export async function ensureBrowser(command: Command, name: string, window: bool
 
 const closeAbandoned = (command: Command, session: Session) => session.closeAbandoned((owner) => command.queue.lives(owner));
 
+/** A second tab of the command, for as long as `work` takes. */
+export type Beside = <T>(work: (tab: Tab) => Promise<T>) => Promise<T>;
+
 /** Runs `work` in a tab of its own, in the profile's turn; closes the tabs it opened and nothing else. */
-export async function withTab<T>(command: Command, name: string, what: string, waitMin: number | undefined, work: (tab: Tab, turn: Turn) => Promise<T>): Promise<T | Refusal> {
+export async function withTab<T>(command: Command, name: string, what: string, waitMin: number | undefined, work: (tab: Tab, turn: Turn, beside: Beside) => Promise<T>): Promise<T | Refusal> {
   const turn = await turnOf(command, name, what, waitMin);
   if (isRefusal(turn)) return turn;
   let session: Session | null = null;
@@ -101,7 +107,19 @@ export async function withTab<T>(command: Command, name: string, what: string, w
     turn.tabs = true;
     await found.tidy();
     await command.fence?.around(tab);
-    const done = await work(tab, turn);
+    const open = session;
+    const beside: Beside = async (use) => {
+      const more = await open.tab(await command.queue.self());
+      command.tabs.add(more);
+      try {
+        await command.fence?.around(more);
+        return await use(more);
+      } finally {
+        await more.close();
+        command.tabs.delete(more);
+      }
+    };
+    const done = await work(tab, turn, beside);
     // Whatever the work made of it, a page that was kept back is why it did not come to what was asked.
     const result = (command.fence?.refusal() as T | undefined) ?? done;
     return isRefusal(result) ? (windowNote(result, session.window, name) as T) : result;

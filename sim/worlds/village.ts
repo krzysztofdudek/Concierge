@@ -42,6 +42,16 @@ const site: Site = {
     '/files/members.csv': { file: 'name\nAda\n', type: 'text/csv', signedInOnly: true },
     '/rules': { file: 'Bring it back clean.\n', type: 'text/plain' },
     '/api/list': { list: 12 },
+    // A page that marks its messages as read once it has loaded, and never finishes loading while its picture stays away.
+    '/inbox': { page: { title: 'Inbox', elements: [{ text: 'A new message' }], loads: [{ method: 'GET', path: '/never/inbox', headers: TOOL_KEY }], late: [{ method: 'GET', path: '/api/read' }], holds: '/never/picture' } },
+    '/never/inbox': { api: { messages: 1 } },
+    '/desk': { page: { title: 'Desk', elements: [{ text: 'A desk' }], worker: [{ method: 'GET', path: '/api/tools?page=1', headers: TOOL_KEY }], late: [{ method: 'GET', path: '/api/read' }], holds: '/never/desk-picture' } },
+    '/api/read': { api: { read: true } },
+    '/api/photo': { binary: 3_000_000, type: 'image/jpeg' },
+    '/api/hop': { redirect: 'http://partner.example/taken' },
+    '/api/moved': { redirect: 'http://partner.example/taken' },
+    // A message whose pictures lie where its writer chose: at a foreign address, and at one that leads on to it.
+    '/api/messages': { api: { messages: [{ text: 'Look', pictures: ['http://partner.example/picture', '/api/moved'] }] }, needs: TOOL_KEY },
     '/api/files': { place: true },
     '/api/new': { feed: ['ladder', 'saw', 'rake', 'spade', 'drill'], every: 300_000 },
     '/api/tools': { api: { tools: ['ladder'], more: false, token: { value: token } }, needs: TOOL_KEY },
@@ -90,6 +100,8 @@ export const village = {
   elsewhere: 'http://partner.example',
   /** Where the site's own page asks its API besides itself. */
   sibling: 'http://api.hollowmere.example',
+  /** The value of the header that the site's own pages send. */
+  copied: TOOL_KEY['x-tool-key'],
   /** A name that leads to this computer. */
   here: ['home.hollowmere.example'],
   folder: 'hollowmere/shed',

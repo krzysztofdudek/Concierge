@@ -13,11 +13,14 @@ export type Element =
   /** Says what the page sees of the browser it is in. */
   | { seen: true };
 
-export type Page = { title: string; elements: Element[]; loads?: Sends[]; worker?: Sends[]; onScroll?: Sends[] };
+/** `late` is sent once the page has finished loading; `holds` is an address it waits for, which a real server never answers. */
+export type Page = { title: string; elements: Element[]; loads?: Sends[]; worker?: Sends[]; onScroll?: Sends[]; late?: Sends[]; holds?: string };
 
 export type Route =
   | { page: Page; signedInOnly?: boolean }
   | { file: string; type: string; signedInOnly?: boolean }
+  /** A file that is no text: so many bytes, every value among them. */
+  | { binary: number; type: string }
   /** An answer in JSON. `needs` are headers that only the site's own page sends; `changes` marks what is no reading. */
   | { api: unknown; needs?: Record<string, string>; echo?: boolean; changes?: boolean; sets?: string }
   | { status: number }
@@ -41,10 +44,12 @@ export type Site = {
 };
 
 export type Request = { method: string; path: string; headers: Record<string, string>; body?: string };
-export type Response = { status: number; headers: Record<string, string>; type: string; body: string; page?: Page; member: boolean };
+export type Response = { status: number; headers: Record<string, string>; type: string; body: string; page?: Page; raw?: Uint8Array; member: boolean };
 
 const respond = (status: number, type: string, body: string, headers: Record<string, string> = {}, member = false): Response =>
   ({ status, type, body, headers: { 'content-type': type, ...headers }, member });
+
+export const binaryOf = (length: number): Uint8Array => Uint8Array.from({ length }, (_, i) => (i * 7 + (i >> 8)) & 255);
 
 /** What an answer depends on besides the request: the time, and what was asked before. */
 export type Moment = { now: number; visits: Map<string, number> } & Changed;
@@ -95,6 +100,7 @@ export function answer(site: Site, { method, path, headers, body }: Request, mom
   if ('signedInOnly' in route && route.signedInOnly && !member) return respond(302, 'text/plain', '', { location: `${site.signInPath}?ticket=${site.ticket}` });
   if ('page' in route) return { ...respond(200, 'text/html', render(route.page, member), {}, member), page: route.page };
   if ('file' in route) return respond(200, route.type, route.file, {}, member);
+  if ('binary' in route) return { ...respond(200, route.type, '', {}, member), raw: binaryOf(route.binary) };
   if (Object.entries(route.needs ?? {}).some(([header, value]) => headers[header] !== value)) return respond(400, 'text/plain', 'the page sends more than that');
   return respond(200, 'application/json', JSON.stringify(route.echo ? { asked: body ?? '' } : route.api), route.sets ? { 'set-cookie': route.sets } : {}, member);
 }
@@ -118,8 +124,9 @@ export function render(page: Page, member: boolean, path = ''): string {
   };
   const scripts = [
     ...(page.loads ?? []).map(fetchOf),
+    ...(page.late ? [`addEventListener("load", () => { ${page.late.map(fetchOf).join('; ')} })`] : []),
     ...(page.worker ? [`new Worker("/worker.js?of=${encodeURIComponent(path)}")`] : []),
     ...(page.onScroll ? [`addEventListener("scroll", () => { ${page.onScroll.map(fetchOf).join('; ')} }, { once: true })`] : []),
   ];
-  return `<!doctype html><title>${page.title}</title><body>${page.elements.map(one).join('\n')}${page.onScroll ? '<div style="height:3000px"></div>' : ''}<script>${scripts.join(';\n')}</script></body>`;
+  return `<!doctype html><title>${page.title}</title><body>${page.elements.map(one).join('\n')}${page.onScroll ? '<div style="height:3000px"></div>' : ''}${page.holds ? `<img src="${page.holds}">` : ''}<script>${scripts.join(';\n')}</script></body>`;
 }

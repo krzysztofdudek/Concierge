@@ -32,7 +32,7 @@ test('the page is opened once, and later runs ask with the kept headers, which s
     assert.match(ran.err, new RegExp(`run ${run}: ladder`));
   }
   assert.equal(opened(world), 1);
-  assert.equal(asked(world), 3);
+  assert.equal(asked(world), 4);
   const shown = world.commands.map((one) => one.out + one.err).join('') + [1, 2, 3, 4].map((run) => Object.values(world.files(`run${run}`)).join('')).join('');
   assert.doesNotMatch(shown, new RegExp(KEY));
 });
@@ -45,7 +45,8 @@ test('a 401 to kept headers opens the page once for new ones, and a second 401 e
   world.computer.site = { ...world.computer.site, routes: { ...routes, '/api/tools': { status: 401 } } };
   const refused = await world.run('run', 'home', 'tools');
   assert.equal(refused.code, 4, refused.err);
-  assert.equal(asked(world), 1);
+  // The first run, the kept headers that the site no longer takes, and the new ones.
+  assert.equal(asked(world), 3);
   assert.equal(opened(world), 2);
   world.computer.site = { ...world.computer.site, routes };
   assert.equal((await world.run('run', 'home', 'tools')).code, 0);
@@ -110,7 +111,7 @@ test('a body of bytes goes as it is, from the page and without one, with no type
   // The page never sent anything like /api/tools to the search, so only the first goes without its headers.
   assert.equal(ran.code, 0, ran.err);
   assert.deepEqual(sent, ['raw bytes', 'raw bytes', 'raw bytes']);
-  assert.equal(world.computer.reached.filter((one) => one.direct && one.body === 'raw bytes').length, 1);
+  assert.equal(world.computer.reached.filter((one) => one.direct && one.body === 'raw bytes').length, 2);
 });
 
 test('no answer that a script or ask gets carries set-cookie, with a page or without', async () => {
@@ -123,7 +124,7 @@ test('no answer that a script or ask gets carries set-cookie, with a page or wit
     names.push(Object.keys(answer.headers));
   });
   for (let run = 0; run < 2; run++) assert.equal((await world.run('run', 'home', 'headers')).code, 0);
-  assert.equal(asked(world), 1);
+  assert.equal(asked(world), 2);
   assert.deepEqual(names, [['content-type'], ['content-type']]);
 });
 
@@ -136,7 +137,7 @@ test('kept headers go when a sign-in in their profile has ended', async () => {
   await world.move({ closeWindow: 'home' });
   assert.equal(await sign.done, 0, sign.err);
   assert.equal((await world.run('run', 'home', 'tools')).code, 0);
-  assert.deepEqual([opened(world), asked(world)], [2, 0]);
+  assert.deepEqual([opened(world), asked(world)], [2, 2]);
 });
 
 for (const [how, status, code] of [['a 403', 403, 4], ['a sign-out', 302, 3]] as const) {
