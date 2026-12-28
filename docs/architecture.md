@@ -2,7 +2,7 @@
 
 One property decides the shape: the whole of `concierge` runs in one process with nothing real behind it. Then one simulator serves the tests and an agent that explores. The shape is the one of the skill `proving-ground`, and `.lawcheck/law.yaml` holds it as a law.
 
-TypeScript that Node 24 runs as it stands, without a build, and one package, `playwright-core`. `tsc --noEmit` checks the types. There is no service: only the browser stays running.
+TypeScript that Node 24 runs as it stands, without a build, and one package, `playwright-core`. `tsc --noEmit` checks the types. Only the browser stays running, and `serve` where other computers ask.
 
 ## Where things lie on the computer
 
@@ -19,8 +19,8 @@ TypeScript that Node 24 runs as it stands, without a build, and one package, `pl
 
 | Area | Holds |
 |---|---|
-| `src/browser/` | profiles, the area of a folder, the turns, sign-in, a tab in the profile's turn, the pace towards a site, what an answer of a page means (signed out, refused) |
-| `src/pages/` | `look`, `requests`, `check` |
+| `src/browser/` | profiles, the area of a folder, the turns, sign-in, a tab in the profile's turn, `call`, the pace towards a site, what a command for another computer may not do, what an answer of a page means (signed out, refused) |
+| `src/pages/` | `look`, `requests`, `check`, `ask` |
 | `src/scripts/` | `run`, `scripts`, and what a script gets |
 | `src/shared/` | the clock, the results, and the secrets that are taken out |
 
@@ -35,8 +35,10 @@ TypeScript that Node 24 runs as it stands, without a build, and one package, `pl
 | `browser/areas` | given a folder, the names of the areas whose cards fit it best, and the cards that cannot be read. What fits is decided in `browser/domain/`, for both sides alike | the cards and git's files on the disk |
 | `browser/profiles` | the profiles there are, a new one, its folder's marks, whether it keeps a window, its own scripts folder; marks and rights set again when a profile is used; the language of the configuration; whether a sign-in ever ended there; what keeps the settings from being read or a folder from being written; set one aside, list what is set aside, erase it, take its line out of the configuration | the disk |
 | `browser/queue` | join, who is first, hold, leave, who has tabs open, whether a certain command still lives; delete a profile's queue; the dead are gone | the disk and the processes |
-| `browser/browser` | the browser of a profile: running or not, start (it fetches Chromium when there is none), end; whether it runs and answers, asked without touching it; whether Chromium is there; the window: how many tabs it has, whether the person closed it. A tab: open an address and hear what came back (where it ended, the status, what kind of refusal its headers show); settled; address, title, text with frames, picture, HTML; whether it asks for a password; links to files, a file; what an answer says in `Retry-After`; click, scroll; the requests of its page, its workers and the windows it opens, each with its answer; ask from inside the page; hold back what is not a GET; say when it is gone; close. A picture has no limit of its own: the use case gives it one. Each tab knows the command it belongs to, and those of a dead command can be closed | Chromium through `playwright-core` |
-| `scripts/library` | the learned scripts of a profile, from its own folder or else the general one: their list, their `About.md`, one of them to run | the disk |
+| `browser/browser` | the browser of a profile: running or not, start (it fetches Chromium when there is none), end; whether it runs and answers, asked without touching it; whether Chromium is there; the window: how many tabs it has, whether the person closed it. A tab: open an address and hear what came back (where it ended, the status, what kind of refusal its headers show); settled; address, title, text with frames, picture, HTML; whether it asks for a password; links to files, a file; what an answer says in `Retry-After`; click, scroll; the requests of its page, its workers and the windows it opens, each with its answer; ask from inside the page; hold back what is not a GET; say when it is gone; close. A picture has no limit of its own: the use case gives it one. Each tab knows the command it belongs to, and those of a dead command can be closed. A guard on a tab keeps whatever it, its frames, windows and workers would ask from addresses that are not allowed, redirects and files included. Which addresses a name leads to, and which are this computer's own | Chromium through `playwright-core` |
+| `scripts/library` | the learned scripts of a profile, from its own folder or else the general one: their list, their `About.md`, one of them to run; when asked, only what lies in the folder itself, no link leading out | the disk |
+| `far/wire` | a line that carries messages both ways and says why it is over: to another computer, its other end there, the desk at which the commands of a computer reach it (the newest takes it over, and the one before can tell), and a call to that desk | `ssh`, the standard streams and a socket |
+| `far/program` | `concierge` as it serves another computer: `config.json` as it is now, one `serve` at a time, a folder of results for one ask, a command started with its words, heard line by line, stopped or killed, and the ones that an earlier `serve` left | the shipped program, the disk and the processes |
 
 The real browser is started as a process with these arguments, and no more:
 
@@ -70,6 +72,20 @@ A port speaks the language of the product. `playwright-core` is imported in `src
 - `makeApp(ports, say)` makes the application of one command. `say` takes a `Safe` and is the only way for a line that comes while it works: whom it waits for, that Chromium is fetched, that the window is open, what a script logs. Every port is made for that one command, so the queue and the browser know whose tabs and place are whose.
 - The application has `stop()`: it closes the tabs of its command and leaves the queue. The door calls it on Ctrl-C (ends with 130) and on a request to end (143).
 - `src/main.ts` alone reads the environment, `CONCIERGE_HOME`, `CONCIERGE_BROWSERS` (a folder with Chromium to borrow), and hands the values in. No other variable changes what the program does.
+
+## The far side
+
+A fourth area, `src/far/`, carries a command to the computer with the browser and its results back. It uses `shared` alone.
+
+- **The door decides, on the asking computer,** whether a command goes far, after it has read the command line and found the profile. What goes is the command in parts, not a line of words: its name, the profile, the addresses, the flags it knows. `--out` stays here.
+- **On the computer with the browser `serve` starts the shipped program for each ask,** with the parts as single arguments and with `--asked-from-far <profiles>`, which the asker cannot send; a script may have a `--for` of its own. With `--asked-from-far` the program itself holds every limit in one place: only these profiles, only names of scripts, no `--reads`, no address of this computer, redirects included. So a turn, a kill and a stop are the ones of any command. Each flag goes as one word, `--name=value`, and `--out` always, so that no word of the asker is read as a flag. `serve` answers `status` from its own settings. The folder of results lies in `data/local/far/` and goes at every end; what an earlier `serve` left there goes when it starts, after the commands it left running have ended. Each running command has a file in `data/local/started/` with its process id and start time, as the queue knows a process, and only a process of that start is ended. Each line has its own list of asks. A command that is told to stop and has not ended five seconds later is killed. A new `serve` waits ten seconds at most for what was left running, and then connects all the same. What one ask throws ends that ask with 1.
+- **The wire.** `serve` runs `ssh` with one word as the host, without a terminal, a forwarded port or a forwarded agent, never asking for a password, with a limit for connecting. There it starts `concierge listen`. `listen` gives the commands of its computer a socket in `data/local/` that only the person can open; the newest `listen` takes it over. The one before tells its `serve`, finishes what was asked of it and ends; that `serve` connects again after ten minutes. Whatever the shell prints before the first line of ours is passed over. The first line says the version of the wire and the name of the computer.
+- **A command is greeted,** within five seconds whatever `--wait` says, only once `serve` has said that it is there: a laptop that has just fallen asleep was heard a moment ago, and what is sent to it would be lost.
+- **One line of JSON for each message,** and each carries the number of its ask, so that many agents ask at once: an ask, a stop; what was printed, on which stream; a piece of a file; the end, with its code. Both sides send a sign of life every 10 seconds, and a line that is silent for 30 counts as broken. An asker that sees no end marks what it has as not whole.
+- **Two ports:** `far/wire`, a line with both its ends, and `far/program`, which starts a command and hears it. The real contract of the wire runs with a program of the test in place of `ssh`, and the real socket. The simulator joins two made-up computers in one process; its moves are a line that breaks or falls silent, a laptop that sleeps, a stop, and two agents at once.
+- A name that comes from the other computer is checked as one from the command line, on both sides. A file whose name is not a plain name is left out and named under `missing`, so the asker writes `result.json` last.
+- The fence of such a command holds what its own tabs, frames, windows and workers ask. What another tab asks goes on, its frames of other sites included. A service or shared worker serves every tab of its site, so it is held only while no other tab shows that site.
+
 
 ## The law
 
@@ -113,7 +129,7 @@ Three rules are Concierge's own:
 
 The law cannot see:
 
-- whether `secrets.ts` finds every secret, or whether a sign-in of the person is a secret in a place nobody thought of. Tests show the first; the second is why results stay on this computer;
+- whether `secrets.ts` finds every secret, or whether a sign-in of the person is a secret in a place nobody thought of. Tests show the first; the second is why results stay on the computers of the person;
 - whether what is printed or saved is asked to be a `Safe` at all: `console.log` and a port that takes a `string` accept anything. The ports and the door have to say `Safe`;
 - a `Safe` that comes without its name in a cast: from `any`, such as `JSON.parse`, or through another name for the type;
 - an adapter or the door that reads the environment, which is for `src/main.ts` alone;

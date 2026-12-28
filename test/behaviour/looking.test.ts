@@ -162,3 +162,27 @@ test('the language of config.json is the one a page sees', async () => {
   world.computer.config = { language: 'pl' };
   assert.match((await world.run('look', 'home', at('/seen'))).out, /language: pl;/);
 });
+
+test('only http and https are addresses: on the command line, in call, for the files of look and where a page leads', async () => {
+  const world = await open();
+  for (const address of ['file:///made-up/notes.txt', 'data:text/plain,x', 'ftp://files.hollowmere.example/a']) {
+    for (const command of ['look', 'requests', 'check', 'sign-in']) {
+      const ran = await world.run(command, 'home', address);
+      assert.equal(ran.code, 2, `${command} ${address}: ${ran.err}`);
+    }
+  }
+  assert.equal(world.browsers('home').length, 0);
+  world.learn('peek', async (tools) => {
+    const { page, call } = tools as unknown as { page: { goto(address: string): Promise<unknown> }; call(address: string): Promise<unknown> };
+    await page.goto(at('/'));
+    await call('file:///made-up/notes.txt');
+  });
+  const peeked = await world.run('run', 'home', 'peek');
+  assert.equal(peeked.code, 2, peeked.err);
+  const led = await world.run('look', 'home', at('/odd'), '--click', 'Written here');
+  assert.equal(led.code, 2, led.err);
+  assert.equal(led.out, '');
+  const files = await world.run('look', 'home', at('/odd'), '--files', '--out', 'odd');
+  assert.equal(files.code, 0, files.err);
+  assert.equal(world.files('odd')['files.json']!.trim(), '[]');
+});

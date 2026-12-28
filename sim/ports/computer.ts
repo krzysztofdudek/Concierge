@@ -8,15 +8,17 @@ import type { Site } from './browser/site.ts';
 export type SimTab = { owner: number; address: string; signIn: boolean; of?: number };
 export type SimBrowser = { pid: number; profile: string; window: boolean; alive: boolean; tabs: SimTab[]; silent?: boolean; language?: string };
 export type SimProfile = { cookies: Map<string, string>; state: BrowserState | null; unsigned?: boolean; link?: string };
-export type Script = { about: string | null; run(tools: Record<string, unknown>): unknown };
+export type Script = { about: string | null; outside?: boolean; run(tools: Record<string, unknown>): unknown };
 export type Reached = { method: string; address: string; command: number };
 /** A question of a command itself, from `call` or for a file, with what the site said about the next one. */
 export type Question = { command: number; site: string; at: number; answered?: number; notBefore?: number };
 export type Place = Ticket & { id: number };
 
+export type Child = { pid: number; done: Promise<number>; stop(): void; kill(): void };
+
 export type Computer = ReturnType<typeof makeComputer>;
 
-export function makeComputer(made: { pace: Pace; site: Site; origin: string; elsewhere: string; now: number }) {
+export function makeComputer(made: { pace: Pace; site: Site; origin: string; elsewhere: string; sibling: string; now: number }) {
   let version = 0;
   let waiting = Promise.withResolvers<void>();
   const dead = new Set<number>();
@@ -39,6 +41,40 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     /** The folders that are a profile's alone, by their path. */
     scriptFolders: new Map<string, Map<string, Script>>(),
     reached: [] as Reached[],
+    /** Its lid is shut: nothing on it goes on, and nothing gets to it. */
+    asleep: false,
+    /** What hands out messages that came while it could not take them. */
+    deliveries: new Set<() => void>(),
+    /** Why `config.json` cannot be read. */
+    broken: null as string | null,
+    /** What it calls itself. */
+    called: 'made-up',
+    /** The version of the wire it says, when it is not the one of this code. */
+    speaks: null as number | null,
+    /** Opens the lid: what came meanwhile is taken. */
+    wake() {
+      computer.asleep = false;
+      for (const one of computer.deliveries) one();
+      computer.touch();
+    },
+    /** The `serve` that runs here, and how many folders it made. */
+    serving: null as number | null,
+    scratched: 0,
+    /** Starts the shipped program here, as `serve` does. */
+    spawn: null as null | ((args: string[], heard: (to: 'out' | 'err', line: string) => void) => Child),
+    /** What `serve` started and has not ended. */
+    children: new Set<Child>(),
+    /** A command started by `serve` does not heed being told to stop. */
+    deaf: false,
+    /** Killing it does not take it off the list of processes, as with one that nobody reaps. */
+    unreaped: false,
+    /** What names lead to, and the addresses of this computer itself. */
+    names: new Map<string, string[]>(),
+    own: ['127.0.0.1', '::1', '198.51.100.7'],
+    /** Where a command opened a tab, wrote a folder of results and loaded a script. */
+    opened: [] as { pid: number; profile: string }[],
+    folders: [] as { pid: number; path: string }[],
+    loaded: [] as { pid: number; script: string; outside: boolean }[],
     questions: [] as Question[],
     /** How often each page that says to wait was asked. */
     visits: new Map<string, number>(),
@@ -52,6 +88,9 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     /** Commands that drove a browser without holding its turn: none may. */
     wrongs: [] as string[],
     fetched: false,
+    /** Why Chromium cannot start here, and what the last failed start left written down. */
+    cannotStart: null as string | null,
+    startFailure: null as string | null,
     /** Set aside to be erased, by the name it had. */
     aside: [] as { name: string; profile: SimProfile }[],
     /** What keeps the settings from being read or a folder from being written. */
@@ -86,6 +125,7 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     /** Before and after anything a command does outside. A killed command stays where it is for good. */
     async gate(pid: number, operation?: string) {
       if (dead.has(pid)) await never();
+      while (computer.asleep) await waiting.promise;
       if (operation) await made.pace.take(operation);
       if (dead.has(pid)) await never();
       if (operation && computer.faults.delete(operation)) throw fault(`${operation} broke`);

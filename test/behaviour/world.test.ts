@@ -86,3 +86,16 @@ test('what version 0.1.0 wrote down opens: the configuration, a browser that is 
   assert.equal(looked.code, 0, looked.err);
   assert.equal(world.computer.browsers.at(-1)?.window, true);
 });
+
+test('a command with --asked-from-far that reached this computer or left its profile breaks what must always hold', async () => {
+  const world = await openWorld({ description: village });
+  const sent = await world.run('look', 'home', at('/'), '--asked-from-far', 'home', '--out', 'far');
+  world.computer.reached.push({ method: 'GET', address: 'http://localhost/notes', command: sent.pid });
+  assert.throws(() => world.check(), /reached this one/);
+  world.computer.reached.pop();
+  world.computer.opened.push({ pid: sent.pid, profile: 'work' });
+  assert.throws(() => world.check(), /touched the profile work/);
+  world.computer.opened.pop();
+  world.computer.folders.push({ pid: sent.pid, path: '/made-up/elsewhere' });
+  assert.throws(() => world.check(), /wrote outside its folder/);
+});

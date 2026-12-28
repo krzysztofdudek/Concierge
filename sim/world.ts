@@ -1,6 +1,7 @@
 // A made-up computer with a made-up website behind it, and the whole application on it. A test, and whoever
 // explores, act through the same moves; after each, what must always hold is checked.
 import type { Ports } from '../src/app.ts';
+import type { Line } from '../src/far/ports/wire.ts';
 import { isProfileName, type BrowserState, type Ticket } from '../src/browser/domain/profile.ts';
 import { openDoor } from '../src/doors/cli.ts';
 import { drained, makePace } from './pace.ts';
@@ -10,11 +11,15 @@ import { simulatedProfiles } from './ports/browser/profiles.ts';
 import { simulatedQueue } from './ports/browser/queue.ts';
 import type { Site } from './ports/browser/site.ts';
 import { makeComputer, type Script } from './ports/computer.ts';
+import { simulatedProgram } from './ports/far/program.ts';
+import { diedOn, makeNet, simulatedWire, type Net } from './ports/far/wire.ts';
 import { simulatedLibrary } from './ports/scripts/library.ts';
 import { simulatedClock } from './ports/shared/clock.ts';
 import { simulatedResults } from './ports/shared/results.ts';
 
-export type WorldDescription = { name: string; site: Site; origin: string; elsewhere: string; secrets: readonly string[];
+export type WorldDescription = { name: string; site: Site; origin: string; elsewhere: string; sibling: string; secrets: readonly string[];
+  /** Names, besides `localhost` and the loopback addresses, that lead to this computer. */
+  here: readonly string[];
   /** The folder the commands run in, under the home of the person, and the cards of the areas there. */
   folder: string; areas: readonly { name: string; recognise: { folders?: string[]; repositories?: string[] } }[] };
 
@@ -49,13 +54,14 @@ export type World = Awaited<ReturnType<typeof openWorld>>;
 
 const FIRST_DAY = '2031-03-10T09:00:00.000Z';
 
-export async function openWorld({ description, firstDay = FIRST_DAY, saved, profiles = ['home'], keepsWindowless = false }: { description: WorldDescription; firstDay?: string; saved?: Saved; profiles?: readonly string[]; keepsWindowless?: boolean }) {
+export async function openWorld({ description, firstDay = FIRST_DAY, saved, profiles = ['home'], keepsWindowless = false, net = makeNet() }: { description: WorldDescription; firstDay?: string; saved?: Saved; profiles?: readonly string[]; keepsWindowless?: boolean; net?: Net }) {
   const pace = makePace();
-  const computer = makeComputer({ pace, site: description.site, origin: description.origin, elsewhere: description.elsewhere, now: Date.parse(firstDay) });
+  const computer = makeComputer({ pace, site: description.site, origin: description.origin, elsewhere: description.elsewhere, sibling: description.sibling, now: Date.parse(firstDay) });
   computer.keepsWindowless = keepsWindowless;
+  for (const name of description.here) computer.names.set(name, ['127.0.0.1']);
   computer.folder = `${computer.home}/${description.folder}`;
   for (const area of description.areas) computer.cards.set(`${computer.home}/.oma/areas/${area.name}.json`, JSON.stringify({ area: 1, ...area }));
-  const commands: (Command & { stop(): Promise<number>; hear: Set<() => void> })[] = [];
+  const commands: (Command & { stop(code?: 130 | 143): Promise<number>; hear: Set<() => void> })[] = [];
   const journal: Move[] = [];
   /** What each learned script said that it reads. */
   const scriptReads = new Map<string, string[]>();
@@ -68,7 +74,7 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     computer.dead.add(saved.ticket?.pid ?? 0);
   }
 
-  const portsFor = (pid: number): Ports => ({
+  const portsFor = (pid: number, stdio: Line | null): Ports => ({
     clock: simulatedClock(computer, pid),
     results: simulatedResults(computer, pid),
     profiles: simulatedProfiles(computer, pid),
@@ -77,17 +83,20 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     library: simulatedLibrary(computer, pid),
     areas: simulatedAreas(computer, pid),
     folder: computer.folder,
+    wire: simulatedWire(computer, pid, net, stdio),
+    program: simulatedProgram(computer, pid),
   });
 
-  function run(argv: readonly string[]): Command {
+  function run(argv: readonly string[], { stdio = null as Line | null, heard = null as null | ((to: 'out' | 'err', line: string) => void) } = {}): Command {
     const pid = computer.nextPid();
     const hear = new Set<() => void>();
     const command = { pid, argv, out: '', err: '', code: null as number | null, hear } as (typeof commands)[number];
     const print = (into: 'out' | 'err') => (line: string) => {
       command[into] += `${line}\n`;
+      for (const one of String(line).replace(/\n$/, '').split('\n')) heard?.(into, one);
       for (const one of hear) one();
     };
-    const door = openDoor(() => portsFor(pid), { out: print('out'), err: print('err') });
+    const door = openDoor(() => portsFor(pid, stdio), { out: print('out'), err: print('err') });
     let over!: (code: number) => void;
     command.done = new Promise((resolve) => { over = resolve; });
     const end = (code: number) => {
@@ -95,6 +104,7 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
       if (argv[0] === 'forget' && argv.includes('--yes') && code === 0) stays(pid, argv[1] ?? '');
       command.code = code;
       computer.dead.add(pid);
+      diedOn(net, computer, pid);
       computer.touch();
       over(code);
     };
@@ -103,7 +113,13 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
       hear.add(look);
       look();
     });
-    command.stop = async () => { end(await door.stop(130)); return command.done; };
+    command.stop = async (code: 130 | 143 = 130) => {
+      const stopped = door.stop(code);
+      // What only waits looks again, and finds that it is being stopped.
+      computer.touch();
+      end(await stopped);
+      return command.done;
+    };
     commands.push(command);
     void door.run([...argv]).then(end);
     return command;
@@ -160,6 +176,20 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
       else if (one.at - last.answered < 300) found.push(`a question to ${one.site} went ${one.at - last.answered} ms after an answer`);
       if (last.notBefore !== undefined && one.at < last.notBefore) found.push(`${one.site} was asked ${last.notBefore - one.at} ms before the time it asked for`);
     });
+    for (const one of commands) {
+      const at = one.argv.indexOf('--asked-from-far');
+      if (at < 0) continue;
+      const allowed = (one.argv[at + 1] ?? '').split(',');
+      const out = one.argv[one.argv.indexOf('--out') + 1];
+      for (const { address, command } of computer.reached) {
+        const host = new URL(address).hostname.replace(/\.$/, '');
+        if (command === one.pid && (/^(localhost|127\.0\.0\.1|\[::1\]|\[::ffff:7f00:1\]|0\.0\.0\.0)$/.test(host) || description.here.includes(host))) found.push(`a command for another computer reached this one: ${address}`);
+      }
+      const touched = [...computer.opened, ...computer.writes].filter((each) => each.pid === one.pid);
+      for (const { profile } of touched) if (!allowed.includes(profile)) found.push(`a command for another computer touched the profile ${profile}`);
+      for (const { pid, path } of computer.folders) if (pid === one.pid && one.argv.includes('--out') && path !== out) found.push(`a command for another computer wrote outside its folder: ${path}`);
+      for (const { pid, script, outside } of computer.loaded) if (pid === one.pid && (outside || /[/\\]|^\.\.?$/.test(script))) found.push(`a command for another computer ran a script from outside its folder: ${script}`);
+    }
     const printed = commands.map((one) => one.out + one.err).join('');
     const kept = [...computer.results.values()].flatMap((files) => [...files.values()]).map((data) => (typeof data === 'string' ? data : new TextDecoder().decode(data))).join('');
     for (const secret of secrets) if (printed.includes(secret) || kept.includes(secret)) found.push(`the secret ${secret} was printed or saved`);
@@ -182,9 +212,13 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     if ('command' in one) run(one.command);
     else if ('hold' in one) pace.hold(one.hold);
     else if ('release' in one) pace.release(one.release);
-    else if ('kill' in one) computer.kill(command(one.kill).pid);
+    else if ('kill' in one) {
+      computer.kill(command(one.kill).pid);
+      diedOn(net, computer, command(one.kill).pid);
+    }
     else if ('stop' in one) await command(one.stop).stop();
-    else if ('later' in one) { computer.now += one.later; computer.touch(); }
+    // Whatever can still go on does so before time passes.
+    else if ('later' in one) { await drained(); computer.now += one.later; computer.touch(); }
     else if ('signOutEverybody' in one) for (const profile of computer.profiles.values()) profile.cookies.clear();
     else if ('killBrowser' in one) { for (const browser of running(one.killBrowser)) browser.alive = false; computer.touch(); }
     else if ('signIn' in one) {
@@ -198,16 +232,37 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     check();
   }
 
+  /** What `serve` starts is a command of this computer like any other. */
+  computer.spawn = (args, heard) => {
+    const started = run(args, { heard }) as (typeof commands)[number];
+    const killed = Promise.withResolvers<number>();
+    return {
+      pid: started.pid,
+      done: Promise.race([started.done, killed.promise]),
+      stop: () => { if (!computer.deaf) void started.stop(143); },
+      kill: () => {
+        if (computer.unreaped) return;
+        computer.kill(started.pid);
+        diedOn(net, computer, started.pid);
+        killed.resolve(143);
+      },
+    };
+  };
+
   const world = {
     computer,
+    /** Takes `ssh <word>` from another computer of the same net: what it starts here is `listen`. */
+    takesSsh: (word: string) => net.hosts.set(word, { computer, listen: (_command, line) => run(['listen'], { stdio: line }).pid }),
     journal,
     commands,
     move,
     check,
     /** Starts a command and lets everything go on that can. */
     async start(...argv: string[]): Promise<Command> {
+      const next = commands.length;
       await move({ command: argv });
-      return commands.at(-1)!;
+      // One command may start another, as `serve` does.
+      return commands[next]!;
     },
     /** A command from its start to its end. */
     async run(...argv: string[]): Promise<Command> {
@@ -233,10 +288,10 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     release: (operation: string) => move({ release: operation }),
     reached: (operation: string) => pace.reached(operation),
     /** A script that the person has learned, with what it says that it reads. */
-    learn(name: string, script: Script['run'], { about = null as string | null, reads = [] as string[], folder = null as string | null } = {}) {
+    learn(name: string, script: Script['run'], { about = null as string | null, reads = [] as string[], folder = null as string | null, outside = false } = {}) {
       let into = computer.scripts;
       if (folder !== null) computer.scriptFolders.set(folder, into = computer.scriptFolders.get(folder) ?? new Map());
-      into.set(name, { about, run: script });
+      into.set(name, { about, outside, run: script });
       scriptReads.set(name, reads);
     },
     browsers: running,

@@ -1,3 +1,4 @@
+import { isWebAddress } from '../../shared/domain/address.ts';
 import { fault } from '../../shared/domain/fault.ts';
 import { openPage, watch } from '../../browser/use-cases/watch.ts';
 import { refusalOf, refused } from '../../browser/domain/answer.ts';
@@ -27,7 +28,7 @@ async function takePicture({ clock }: Command, tab: Tab): Promise<Uint8Array | R
 const FILE = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|tsv|zip|tar|tgz|gz|7z|json|xml|ya?ml|txt|md|ics|eml|msg|pem|p7s|asc|png|jpe?g|gif|webp|svg|mp[34])$/i;
 
 async function saveFiles(tab: Tab, pace: Pace, folder: ResultFolder, got: string[], missing: Safe[]): Promise<Refusal | null> {
-  const links = new Map((await tab.links()).filter((link) => link.download || FILE.test(new URL(link.address).pathname)).map((link) => [link.address, link]));
+  const links = new Map((await tab.links()).filter((link) => isWebAddress(link.address) && (link.download || FILE.test(new URL(link.address).pathname))).map((link) => [link.address, link]));
   const taken = new Set(['page.txt', 'page.html', 'page.png', 'files.json', 'result.json']);
   const list = [];
   for (const { text, address } of links.values()) {

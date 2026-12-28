@@ -33,6 +33,10 @@ export async function serve({ site }: Pick<typeof village, 'site'>, { slow = asy
       const of = site.routes[url.searchParams.get('of') ?? ''];
       return { status: 200, headers: { 'content-type': 'text/javascript' }, body: of && 'page' in of ? workerOf(of.page) : '' };
     }
+    // Asks what a message names and says when the answer came.
+    if (url.pathname === '/service-worker.js') {
+      return { status: 200, headers: { 'content-type': 'text/javascript' }, body: "onmessage = (e) => fetch(e.data).catch(() => {}).then(() => e.source.postMessage('asked'));\n" };
+    }
     const out = answer(site, hit, { now: moment(), visits });
     return { ...out, body: out.page ? render(out.page, out.member, url.pathname) : out.body };
   });

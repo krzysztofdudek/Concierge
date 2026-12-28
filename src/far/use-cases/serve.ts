@@ -1,0 +1,208 @@
+import { done, failed, firstLine, refuse, type Outcome } from '../../shared/domain/refusal.ts';
+import { asItIs, safe, safeText, type Safe } from '../../shared/domain/secrets.ts';
+import { isPlainName } from '../../shared/domain/names.ts';
+import type { Clock } from '../../shared/ports/clock.ts';
+import { computersOf, type Computer } from '../domain/computers.ts';
+import { argvOf, partsOf, type Parts } from '../domain/parts.ts';
+import { BEAT, COMPUTER, FOLDER, older, PIECE, SILENT, WIRE } from '../domain/talk.ts';
+import type { Program, Running } from '../ports/program.ts';
+import type { Line, Over, Wire } from '../ports/wire.ts';
+import { heard, type Heard } from './heard.ts';
+
+export type Serving = { clock: Clock; wire: Wire; program: Program; say(line: Safe): void; stopping?: boolean };
+
+type Job = { stopped: boolean; finished: boolean; running: Running | null };
+type Link = { computer: Computer; line: Line | null; got: Heard | null; ready: boolean; last: number; beat: number; next: number; delay: number; jobs: Map<number, Job>; taken: boolean; toldTaken: boolean };
+
+const FIRST_DELAY = 1000;
+const MOST_DELAY = 15_000;
+const TICK = 1000;
+/** How long a computer whose desk another `serve` took is left to it. */
+const AWAY = 10 * 60_000;
+/** How long a command has to end after it was told to. */
+const GRACE = 5000;
+
+const base64 = (bytes: Uint8Array): string => {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+};
+
+/** Holds a line to each computer of `config.json` and runs what they ask, until it is stopped. */
+export async function serve(at: Serving): Promise<Outcome> {
+  const { clock, program, wire, say } = at;
+  if (!(await program.claim())) return failed(refuse('failed', safe`another "concierge serve" runs on this computer`));
+  await endLeft();
+  await program.clean();
+  const links = new Map<string, Link>();
+  const running = new Set<Promise<void>>();
+  let computers: Computer[] = [];
+  let lastSaid = '';
+  let tick = clock.now();
+
+  async function settings() {
+    const read = await program.settings();
+    const { computers: listed, problems } = 'broken' in read ? { computers, problems: [read.broken] } : computersOf(read.config);
+    const trouble = problems.join('; ') || (listed.length ? '' : 'config.json names no computer under "computers"');
+    if (trouble !== lastSaid && trouble) say(safe`${trouble}`);
+    lastSaid = trouble;
+    computers = listed;
+  }
+
+  function halt(job: Job) {
+    if (job.stopped || job.finished) return;
+    job.stopped = true;
+    job.running?.stop();
+    void clock.wait(() => job.finished, clock.now() + GRACE).then((ended) => { if (!ended) job.running?.kill(); });
+  }
+
+  /** What an earlier `serve` left running ends before its folders are removed. */
+  async function endLeft() {
+    const ended = Promise.all((await program.left()).map((old) => {
+      const job: Job = { stopped: false, finished: false, running: old };
+      halt(job);
+      return old.done.then(() => { job.finished = true; });
+    }));
+    // One that is killed and still there, as a process nobody reaps, must not keep every computer waiting.
+    let gone = false;
+    void ended.then(() => { gone = true; });
+    await Promise.race([ended, clock.wait(() => gone, clock.now() + 2 * GRACE)]);
+  }
+
+  /** Stops what a line asked for; each job removes its own folder. */
+  function drop(link: Link) {
+    for (const job of link.jobs.values()) halt(job);
+    // The next line numbers its asks from 1 again, while these may still be stopping.
+    link.jobs = new Map();
+    link.line?.close();
+    link.line = link.got = null;
+    link.ready = false;
+  }
+
+  const hidden = (text: string) => text.replaceAll(program.places.home, '~/.oma/concierge').replaceAll(program.places.user, '~');
+
+  async function work(link: Link, line: Line, id: number, parts: Parts, wait: unknown, job: Job) {
+    const scratch = await program.scratch();
+    const scrubbed = (text: string) => hidden(text.replaceAll(scratch.path, FOLDER));
+    try {
+      if (job.stopped) return;
+      say(safe`${link.computer.name} asks: ${parts.command}${parts.profile === null ? safe`` : safe` (${parts.profile})`}`);
+      // The list as it is now: a profile taken out of it is gone for the next ask.
+      const profiles = computers.find((one) => one.name === link.computer.name)?.profiles ?? [];
+      job.running = program.start(argvOf(parts, { profiles, out: scratch.path, wait }), (to, text) => line.send({ t: 'out', id, to, line: scrubbed(text) }));
+      const code = await job.running.done;
+      say(safe`${parts.command} of ${link.computer.name} ended ${code}`);
+      if (!job.stopped) for (const { name, data } of await scratch.files()) {
+        // Only the name goes: the asking computer says that it is missing.
+        if (!isPlainName(name)) { line.send({ t: 'piece', id, file: name, data: '', last: true }); continue; }
+        const whole = name === 'result.json' ? new TextEncoder().encode(scrubbed(new TextDecoder().decode(data))) : data;
+        for (let from = 0; from === 0 || from < whole.length; from += PIECE) {
+          line.send({ t: 'piece', id, file: name, data: base64(whole.subarray(from, from + PIECE)), last: from + PIECE >= whole.length });
+        }
+      }
+      if (!job.stopped) line.send({ t: 'end', id, code });
+    } finally {
+      await scratch.remove();
+    }
+  }
+
+  function take(link: Link, message: Record<string, unknown>) {
+    const line = link.line!;
+    const id = message.id as number;
+    if (message.t === 'ready') {
+      link.delay = FIRST_DELAY;
+      link.ready = message.wire === WIRE;
+      line.send({ t: 'hello', wire: WIRE, name: program.name });
+      say(link.ready ? safe`connected to ${link.computer.name}` : safe`${link.computer.name} speaks another version: update concierge on ${older(message.wire, link.computer.name)}`);
+    } else if (message.t === 'there') {
+      line.send({ t: 'here', id });
+    } else if (message.t === 'stop') {
+      const job = link.jobs.get(id);
+      if (job) halt(job);
+    } else if (message.t === 'taken') {
+      link.taken = true;
+      if (!link.toldTaken) say(safe`another "concierge serve" took over ${link.computer.name}: this one comes back to it in ten minutes`);
+      link.toldTaken = true;
+    } else if (message.t === 'ask' && link.ready && typeof id === 'number' && !link.jobs.has(id)) {
+      const end = (code: number, why: string) => {
+        line.send({ t: 'out', id, to: code ? 'err' : 'out', line: why });
+        line.send({ t: 'end', id, code });
+      };
+      if (message.command === 'status') return end(0, `works: ${COMPUTER} answers; this computer may use: ${link.computer.profiles.join(', ')}`);
+      const parts = partsOf(message);
+      if (!parts) return end(2, 'concierge: this is no command for another computer');
+      const job: Job = { stopped: false, finished: false, running: null };
+      const { jobs } = link;
+      jobs.set(id, job);
+      const over: Promise<void> = work(link, line, id, parts, message.wait, job)
+        .catch((e: unknown) => {
+          // Whatever one ask throws ends that ask alone, and is told to whoever asked.
+          const why = safeText(hidden(firstLine(e)));
+          say(safe`${parts.command} of ${link.computer.name} failed: ${why}`);
+          end(1, safe`concierge: the command failed on ${asItIs(COMPUTER)}: ${why}`);
+        })
+        .then(() => {
+          job.finished = true;
+          jobs.delete(id);
+          running.delete(over);
+        });
+      running.add(over);
+    }
+  }
+
+  function lost(link: Link, { why, code, said = why }: Over) {
+    const { name } = link.computer;
+    if (link.taken) {
+      link.taken = false;
+      link.next = clock.now() + AWAY;
+      link.delay = FIRST_DELAY;
+    } else if (code === 127) say(safe`concierge was not found on ${name}: put "command" into its entry in config.json`);
+    else if (said.includes('no command "listen"')) say(safe`update concierge on ${name}: it does not know "listen"`);
+    else say(safe`the connection to ${name} ended: ${safeText(firstLine(why))}`);
+    drop(link);
+  }
+
+  function step(link: Link) {
+    const now = clock.now();
+    if (!link.line) {
+      if (now < link.next) return;
+      link.line = wire.reach(link.computer);
+      link.got = heard(link.line);
+      link.last = now;
+      link.beat = now + BEAT;
+      link.next = now + link.delay;
+      link.delay = Math.min(MOST_DELAY, link.delay * 2);
+    }
+    for (const message of link.got!.came.splice(0)) {
+      link.last = now;
+      take(link, message);
+    }
+    if (link.got!.over) return lost(link, link.got!.over);
+    if (now - link.last >= SILENT) return lost(link, { why: 'nothing came for half a minute', code: null });
+    if (now >= link.beat) {
+      link.line.send({ t: 'alive' });
+      link.beat = now + BEAT;
+    }
+  }
+
+  const news = () => !!at.stopping || [...links.values()].some((one) => one.got?.news());
+  while (!at.stopping) {
+    // A computer that slept holds lines that nobody listens to any more.
+    if (clock.now() - tick >= SILENT) for (const link of links.values()) if (link.line) lost(link, { why: 'this computer slept', code: null });
+    tick = clock.now();
+    await settings();
+    for (const [name, link] of links) {
+      const now = computers.find((one) => one.name === name);
+      if (now && now.ssh === link.computer.ssh && now.command === link.computer.command) link.computer = now;
+      else { drop(link); links.delete(name); }
+    }
+    for (const computer of computers) {
+      if (!links.has(computer.name)) links.set(computer.name, { computer, line: null, got: null, ready: false, last: 0, beat: 0, next: 0, delay: FIRST_DELAY, jobs: new Map(), taken: false, toldTaken: false });
+    }
+    for (const link of links.values()) step(link);
+    await Promise.race([clock.wait(news, clock.now() + TICK), ...running]);
+  }
+  for (const link of links.values()) drop(link);
+  await Promise.all(running);
+  return done();
+}

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,20 +13,25 @@ export function diskLibrary(home: string): Library {
     const set = (profile === null ? null : ownScripts(config, profile)) ?? config?.scripts;
     return set ? resolve(set.replace(/^~(?=\/|$)/, homedir())) : join(home, 'data', 'scripts');
   }
+  const lies = async (file: string, root: string) => (await realpath(file)).startsWith(`${await realpath(root)}${sep}`);
   return {
-    async list(profile) {
+    async list(profile, within) {
       const root = await folder(profile);
-      const names = existsSync(root) ? (await readdir(root)).filter((name) => existsSync(join(root, name, 'script.mjs'))).sort() : [];
+      const found = existsSync(root) ? (await readdir(root)).filter((name) => existsSync(join(root, name, 'script.mjs'))).sort() : [];
+      const inside = async (name: string) => !within || (await lies(join(root, name, 'script.mjs'), root));
+      const names = (await Promise.all(found.map(async (name) => ((await inside(name)) ? [name] : [])))).flat();
       const scripts = await Promise.all(names.map(async (name) => {
         const about = join(root, name, 'About.md');
-        return { name, about: existsSync(about) ? await readFile(about, 'utf8') : null };
+        return { name, about: existsSync(about) && (!within || (await lies(about, root))) ? await readFile(about, 'utf8') : null };
       }));
       return { folder: root, scripts };
     },
-    async load(script, profile) {
-      const at = isAbsolute(script) || script.includes(sep) ? resolve(script) : join(await folder(profile), script);
+    async load(script, profile, within) {
+      const root = await folder(profile);
+      const at = isAbsolute(script) || script.includes(sep) ? resolve(script) : join(root, script);
       const file = join(at, 'script.mjs');
       if (!existsSync(file)) return { missing: file };
+      if (within && !(await lies(file, root))) return { outside: file };
       try {
         const run = (await import(pathToFileURL(file).href) as { default?: unknown }).default;
         return typeof run === 'function' ? { run: run as Script } : { broken: 'script.mjs has no default export that is a function' };

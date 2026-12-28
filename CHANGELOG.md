@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 (2026-12-28)
+
+### Added
+
+- `ask` asks one address of a page's API from inside that page, prints the status and the answer, and saves it. So an agent sees what an API answers before it writes a script.
+- `close --all` ends the browsers of all profiles and says each.
+- Agents on another computer can use the browser of yours. There `config.json` says `"browser": "elsewhere"`; on the computer with the browser it names that computer under `"computers"` with the profiles it may use, and `concierge serve` connects to it over SSH. `look`, `requests`, `check`, `ask`, `run` and `scripts` then work there and write their results there. `concierge help` says what is refused from another computer.
+
+### Changed
+
+- Only `http://` and `https://` are addresses. A command with a `file:` address or any other ends with 2, and so does a page that leads to one.
+- A command whose terminal closes now ends in order, as one that is stopped, and closes its tabs.
+- `status` names the profiles in which nobody signed in yet, also when others work.
+- `status` says when the last start of Chromium lacked a system library or a sandbox, and what mends it. It ends with 1 then.
+
 ## 0.1.0 (2026-12-28)
 
 First version.

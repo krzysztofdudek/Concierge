@@ -54,6 +54,11 @@ export type Tab = {
   ask(ask: Ask): Promise<Came<Answer>>;
   /** Once armed, whatever is not `allowed` stays in the browser. */
   holdBack(allowed: (method: string, address: string) => boolean): Promise<Hold>;
+  /**
+   * From here on nothing of this tab, its frames, windows and workers goes to an address that `allows` refuses,
+   * redirects and files included. `kept` hears of what was kept back; `page` says that a page or a frame was to go there.
+   */
+  guard(allows: (address: string) => Promise<boolean>, kept: (address: string, page: boolean) => void): Promise<void>;
   /** The page as a script of the person gets it. */
   scriptPage(): unknown;
   /** Resolves once the tab is no more: closed, its window closed, or the browser gone. */
@@ -84,6 +89,10 @@ export type Browser = {
   fetched(): Promise<boolean>;
   /** Ends one that is written down but has no address, fetches Chromium when there is none, and starts one. */
   start(profile: string, window: boolean, note: (line: string) => void, language?: string): Promise<boolean>;
+  /** The addresses a name leads to as this computer looks it up, none when it cannot, and this computer's own. */
+  resolve(host: string): Promise<{ at: string[]; own: string[] }>;
+  /** What the last start lacked, a library or a sandbox, with what mends it; null once a start succeeded. */
+  failure(): Promise<string | null>;
   /** False when none was written down. */
   end(profile: string): Promise<boolean>;
 };

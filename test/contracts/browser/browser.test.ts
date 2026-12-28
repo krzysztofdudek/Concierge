@@ -13,7 +13,7 @@ import type { Answered, Browser, Session, Tab } from '../../../src/browser/ports
 import { systemClock } from '../../../src/shared/adapters/clock/system.ts';
 import { borrowedBrowsers, lives, looked, neverReady, scratch } from '../../driver/real.ts';
 
-type Side = { browser: Browser; origin: string; elsewhere: string };
+type Side = { browser: Browser; origin: string; elsewhere: string; reachedElsewhere?: { path: string }[] };
 
 /** One browser for all the tests of a side, and a tab of its own for each. */
 function contract(side: string, make: () => Promise<Side>) {
@@ -142,6 +142,62 @@ function contract(side: string, make: () => Promise<Side>) {
     assert.ok(heard.includes(at('/hours')));
   });
 
+  on('a guarded tab goes nowhere it may not, not by a redirect either, and hears what was kept back', async (tab, at) => {
+    const kept: [string, boolean][] = [];
+    await tab.guard(async (address) => new URL(address).hostname !== 'localhost', (address, page) => kept.push([address, page]));
+    await open(tab, at('/'));
+    assert.match((await tab.text()).text, /Welcome/);
+    const asked = await tab.ask({ address: at('/to-here'), method: 'GET', headers: {}, credentials: 'same-origin' });
+    assert.equal(asked.came, false);
+    assert.equal((await tab.file(at('/to-here/copy.txt'))).came, false);
+    assert.equal((await tab.open(at('/to-here'))).came, false);
+    assert.deepEqual(kept, [['http://localhost/notes', false], ['http://localhost/notes', true]]);
+  });
+  test(`${side} browser: a name is looked up as this computer does, beside its own addresses`, async () => {
+    await ready();
+    const { at, own } = await made.browser.resolve('localhost');
+    assert.ok(at.includes('127.0.0.1') || at.includes('::1'), `localhost leads to ${at}`);
+    assert.ok(own.includes('127.0.0.1'));
+    assert.deepEqual((await made.browser.resolve('nothing.invalid')).at, []);
+  });
+  // Frames, windows and sockets are things only a real browser has.
+  if (side === 'real') test('real browser: a guard reaches frames of another site, windows the page opens and sockets, and leaves other tabs alone', async () => {
+    await ready();
+    const [guarded, person] = [await session.tab(), await session.tab()];
+    const { origin, elsewhere, reachedElsewhere } = made;
+    const before = reachedElsewhere!.length;
+    const reached = () => reachedElsewhere!.slice(before).map((hit) => hit.path);
+    const kept: string[] = [];
+    await guarded.guard(async (address) => new URL(address).port !== new URL(elsewhere).port, (address) => kept.push(new URL(address).pathname));
+    const beside = origin.replace('127.0.0.1', 'localhost');
+    type Page = { evaluate(code: string): Promise<unknown>; frames(): { url(): string; evaluate(code: string): Promise<unknown> }[] };
+    const page = guarded.scriptPage() as Page;
+    await guarded.open(`${origin}/`);
+    await page.evaluate(`new Promise((done) => { const frame = document.createElement('iframe'); frame.onload = done; frame.src = '${beside}/hours'; document.body.append(frame); })`);
+    const frame = page.frames().find((one) => one.url().startsWith(beside))!;
+    await frame.evaluate(`fetch('${elsewhere}/from-frame').catch(() => {})`);
+    await page.evaluate(`fetch('${elsewhere}/from-page').catch(() => {})`);
+    await page.evaluate(`new Promise((done) => { new WebSocket('${elsewhere.replace('http', 'ws')}/socket').onclose = done; })`);
+    await page.evaluate(`const link = document.createElement('a'); link.href = '${elsewhere}/from-window'; link.target = '_blank'; link.textContent = 'Away'; document.body.prepend(link);`);
+    assert.equal(await guarded.click('Away'), true);
+    await guarded.settled();
+    assert.deepEqual(reached(), []);
+    assert.deepEqual(kept.filter((path) => path !== '/favicon.ico').sort(), ['/from-frame', '/from-page', '/from-window', '/socket']);
+    await person.open(`${origin}/`);
+    const theirs = person.scriptPage() as Page;
+    await theirs.evaluate(`fetch('${elsewhere}/persons').catch(() => {})`);
+    // A frame of another site, made once the guard stands, and a service worker ask under names of their own.
+    await theirs.evaluate(`new Promise((done) => { const frame = document.createElement('iframe'); frame.onload = done; frame.src = '${beside}/hours'; document.body.append(frame); })`);
+    await theirs.frames().find((one) => one.url().startsWith(beside))!.evaluate(`fetch('${elsewhere}/persons-frame').catch(() => {})`);
+    await theirs.evaluate(`(async () => {
+      await navigator.serviceWorker.register('/service-worker.js');
+      const { active } = await navigator.serviceWorker.ready;
+      await new Promise((done) => { navigator.serviceWorker.onmessage = done; active.postMessage('${elsewhere}/persons-worker'); });
+    })()`);
+    assert.deepEqual(reached(), ['/persons', '/persons-frame', '/persons-worker']);
+    await guarded.close();
+    await person.close();
+  });
   test(`${side} browser: a later command closes the tabs of one that is gone, and no other`, async () => {
     await ready();
     const [gone, here] = [{ pid: 2 ** 30 }, { pid: process.pid }];
@@ -245,7 +301,7 @@ function contract(side: string, make: () => Promise<Side>) {
 }
 
 contract('simulated', async () => {
-  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, now: 0 });
+  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   const place = await simulatedQueue(computer, 1).join('p', 'contract', false);
   await place.hold();
   return { browser: simulatedBrowser(computer, 1), origin: village.origin, elsewhere: village.elsewhere };
@@ -264,7 +320,7 @@ contract('real', async () => {
   profileIn(home, 'p');
   const server = await serve(village);
   ends.push(() => server.close());
-  return { browser: chromiumBrowser({ ...options(home), clickMs: 1000 }), origin: server.origin, elsewhere: server.elsewhere };
+  return { browser: chromiumBrowser({ ...options(home), clickMs: 1000 }), origin: server.origin, elsewhere: server.elsewhere, reachedElsewhere: server.elsewhereHits };
 });
 
 after(async () => { for (const end of ends.reverse()) await end(); });
@@ -313,7 +369,10 @@ test('real browser: a state file that is empty or half is read as none, and the 
   const home = scratch(t);
   const state = join(profileIn(home, 'p'), 'concierge.json');
   const browser = chromiumBrowser(options(home));
+  writeFileSync(join(home, 'data', 'local', 'chromium-cannot-start.json'), '{"why":"an old failure"}');
+  assert.equal(await browser.failure(), 'an old failure');
   assert.equal(await browser.start('p', false, () => {}), true);
+  assert.equal(await browser.failure(), null, 'a good start takes the note away');
   const { pid } = JSON.parse(readFileSync(state, 'utf8')) as { pid: number };
   writeFileSync(state, '');
   const session = await browser.running('p');
@@ -333,6 +392,7 @@ test('real browser: a Chromium that lacks a system library says which, and what 
   const notes: string[] = [];
   assert.equal(await chromiumBrowser({ ...options(home), executable: exe }).start('p', false, (line) => notes.push(line)), false);
   assert.match(notes.join('\n'), /libnone\.so\.1.*npx playwright-core install-deps chromium/);
+  assert.equal(await chromiumBrowser(options(home)).failure(), notes.at(-1));
 });
 
 test('real browser: a Chromium that has no sandbox it may use says what allows one, and never to switch it off', async (t) => {

@@ -28,3 +28,11 @@ export async function profileOfFolder(command: Placed, none?: null): Promise<str
   command.say(safe`profile: ${name} (the area of this folder)`);
   return name;
 }
+
+/** The profile of the folder's area, for a command whose profiles are on another computer. */
+export async function areaProfile(command: { areas: Areas; folder: string; say: Command['say'] }): Promise<string | null> {
+  const { names, unread } = await command.areas.fitting(command.folder);
+  for (const card of unread) command.say(safe`the card ${card} cannot be read, so it counts as not there`);
+  const name = names.length === 1 ? profileOfArea(names[0]!) : '';
+  return isProfileName(name) ? name : null;
+}

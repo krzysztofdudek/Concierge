@@ -1,3 +1,4 @@
+import { leadsAway } from '../../shared/domain/address.ts';
 import type { Hold, Tab } from '../../browser/ports/browser.ts';
 import { refuse, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe } from '../../shared/domain/secrets.ts';
@@ -23,5 +24,5 @@ export const heldRefusal = (hold: Hold): Refusal | null => hold.held().length
 export async function click(tab: Tab, text: string): Promise<Refusal | null> {
   if (!(await tab.click(text))) return refuse('failed', safe`nothing that shows "${text}" could be clicked`);
   await tab.settled();
-  return null;
+  return leadsAway(tab.address());
 }

@@ -81,11 +81,18 @@ for (const [signal, code, what] of [['SIGINT', 130, 'Ctrl-C'], ['SIGTERM', 143, 
     await running.says(/inside/);
     running.kill(signal);
     assert.equal(await running.done, code, running.err());
-    const turns = concierge('turns', 'p');
-    assert.equal(await turns.done, 0, turns.err());
-    assert.match(turns.out(), /the browser is free/);
+    // Read as the queue writes it: `turns` would be a program more for each signal.
+    assert.deepEqual(readdirSync(join(home, 'data', 'local', 'turns', 'p')).filter((name) => name === 'held' || name.endsWith('.ticket')), []);
   });
 }
+
+// `serve` needs no browser to stand and wait, so a hang-up is shown on it.
+test('real program: a hang-up stops `serve` in order, as a request to end does', async () => {
+  const serving = concierge('serve');
+  await serving.says(/names no computer/);
+  serving.kill('SIGHUP');
+  assert.equal(await serving.done, 0, serving.err());
+});
 
 test('real program: a browser killed under a script that waits on its own ends the run with 1 and its result', async () => {
   const running = concierge('run', 'p', 'forever', '--out', join(home, 'killed'));

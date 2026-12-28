@@ -10,21 +10,24 @@ export async function status({ profiles, browser }: Command): Promise<Outcome> {
   if (trouble) return says(safe`is broken: ${trouble}`, 'failed');
   const [half] = await profiles.leftovers();
   if (half !== undefined) return says(safe`is broken: the profile "${half}" is only half deleted, and its sign-ins are still on this computer. "concierge forget ${half} --yes" finishes it`, 'failed');
-  const listed: Safe[] = [];
-  let signedIn = false;
+  const lacks = await browser.failure();
+  if (lacks !== null) return says(safe`is broken: ${lacks}`, 'failed');
+  const listed: { name: string; runs: boolean; signedIn: boolean }[] = [];
   const names = await profiles.list();
   for (const name of names) {
     const found = await browser.look(name);
     if (typeof found === 'object') return says(safe`is broken: the browser of "${name}" (process ${found.silent}) does not answer; "concierge close ${name}" ends it`, 'failed');
-    listed.push(found === 'runs' ? safe`${name} (its browser runs)` : safe`${name}`);
-    signedIn ||= await profiles.signedIn(name);
+    listed.push({ name, runs: found === 'runs', signedIn: await profiles.signedIn(name) });
   }
   const fetches = (await browser.fetched()) ? safe`` : safe`. Chromium is not here yet: the first command fetches it`;
   const waits = (what: Safe) => says(safe`waits for you: ${what}${fetches}`, 'signed-out');
   const [first] = names;
   if (first === undefined) return waits(safe`there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"`);
-  if (!signedIn) return waits(safe`nobody has signed in yet. "concierge sign-in ${first} <address>"`);
+  if (!listed.some((one) => one.signedIn)) return waits(safe`nobody has signed in yet. "concierge sign-in ${first} <address>"`);
   let line = safe`works: ${names.length} ${names.length === 1 ? 'profile' : 'profiles'}`;
-  for (const one of listed) line = safe`${line}, ${one}`;
+  for (const { name, runs, signedIn } of listed) {
+    const notes = [runs && 'its browser runs', !signedIn && 'nobody signed in yet'].filter(Boolean).join(', ');
+    line = notes ? safe`${line}, ${name} (${notes})` : safe`${line}, ${name}`;
+  }
   return says(safe`${line}${fetches}`);
 }

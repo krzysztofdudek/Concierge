@@ -14,7 +14,7 @@ const alive = (pid: number): boolean => {
 };
 
 // When a process started. With its number this names one process, also after the computer started again.
-function startOf(pid: number): string | null {
+export function startOf(pid: number): string | null {
   try {
     if (process.platform === 'linux') return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop()?.split(' ')[19] ?? null;
     return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { TZ: 'UTC', LC_ALL: 'C' } }).trim();

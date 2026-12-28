@@ -12,10 +12,12 @@ export async function listScripts(command: Command & { library: Library; areas: 
   if (isRefusal(name)) return failed(name);
   const unknown = name === null ? null : await known(command, name);
   if (unknown) return failed(unknown);
-  const { folder, scripts } = await command.library.list(name);
+  const { folder, scripts } = await command.library.list(name, !!command.fence);
   const out = scripts.map(({ name, about }) => {
     const { does, page } = about === null ? { does: 'has no About.md', page: '' } : parseAbout(about);
     return safe`${name}\n${[page, does].filter(Boolean).map((line) => safe`    ${line}`).join('\n')}`;
   });
-  return done([safe`scripts in ${folder}`, ...out], scripts.length ? [] : [safe`no script in ${folder}`]);
+  // Another computer is told on which computer they lie, not where.
+  const where = command.fence ? safe`the folder of "${name}" on ‹computer›` : safe`${folder}`;
+  return done([safe`scripts in ${where}`, ...out], scripts.length ? [] : [safe`no script in ${where}`]);
 }

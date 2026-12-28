@@ -21,7 +21,7 @@ function contract(side: string, make: () => { clock: Clock; happens(): void }) {
 }
 
 contract('simulated', () => {
-  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, now: 0 });
+  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   return { clock: simulatedClock(computer, 1), happens: () => computer.touch() };
 });
 contract('real', () => ({ clock: systemClock(1), happens: () => {} }));

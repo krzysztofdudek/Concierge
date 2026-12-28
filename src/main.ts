@@ -4,8 +4,10 @@ import type { Ports } from './app.ts';
 import { diskAreas } from './browser/adapters/areas/disk.ts';
 import { chromiumBrowser } from './browser/adapters/browser/chromium.ts';
 import { diskProfiles } from './browser/adapters/profiles/disk.ts';
-import { diskQueue } from './browser/adapters/queue/disk.ts';
+import { diskQueue, startOf } from './browser/adapters/queue/disk.ts';
 import { openDoor } from './doors/cli.ts';
+import { localProgram } from './far/adapters/program/local.ts';
+import { sshWire } from './far/adapters/wire/ssh.ts';
 import { diskLibrary } from './scripts/adapters/library/disk.ts';
 import { systemClock } from './shared/adapters/clock/system.ts';
 import { diskResults } from './shared/adapters/results/disk.ts';
@@ -24,6 +26,8 @@ function ports(): Ports {
     library: diskLibrary(home),
     areas: diskAreas(homedir()),
     folder: process.cwd(),
+    wire: sshWire({ home }),
+    program: localProgram({ home, user: homedir(), command: [process.execPath, process.argv[1]!], clock, startOf }),
   };
 }
 
@@ -33,5 +37,6 @@ const door = openDoor(ports, { out: (line) => console.log(line), err: (line) => 
 const leave = (code: number) => process.stdout.write('', () => process.exit(code));
 process.once('SIGINT', () => void door.stop(130).then(leave));
 process.once('SIGTERM', () => void door.stop(143).then(leave));
+process.once('SIGHUP', () => void door.stop(143).then(leave));
 
 leave(await door.run(process.argv.slice(2)));

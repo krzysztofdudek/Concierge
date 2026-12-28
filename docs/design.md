@@ -50,6 +50,7 @@ The person signs in once. The agent looks for what the page itself asks its serv
 
 - It is a process of its own that outlives every command. Commands attach to it, open their own tabs and close only those. No command owns it, so none closes it on another.
 - It runs in the background. It has a window during `sign-in`, or always when the profile says `"window": true`.
+- `close --all` ends the browsers of all profiles, one after the other in the turn of each, and says each. A profile that stays busy past `--wait` ends it with 75, after the others are done.
 - Only `close` ends it, or a `sign-in` that needs a window where there is none, or the next command after the person closed the window. Each waits until no script has a tab open.
 - Sign-ins that a browser drops when it ends are kept, because it goes on with its last session. The tabs of that session are closed at the start.
 - It starts like an ordinary Chromium, so that sign-ins work as they do in a window of your own.
@@ -67,6 +68,8 @@ The person signs in once. The agent looks for what the page itself asks its serv
 
 ## Looking at a page
 
+Every address begins with `http://` or `https://`. A file of the computer is no page, and an address like `file:` ends with 2, also inside a script's `call`.
+
 `look <profile> <url>` prints and saves the text of the page exactly as a person sees it, frames in the page included, with nothing hidden or changed.
 
 - `--picture` saves a picture of the whole page, `--html` its HTML. In the HTML the values of hidden fields and the inside of scripts are left out, because tokens stand there and nobody sees them.
@@ -81,6 +84,8 @@ The person signs in once. The agent looks for what the page itself asks its serv
 `requests <profile> <url>` lists what the page asks its server for: the method, the address, the status, the type and the start of the answer. Of a request that is not a GET it shows the body too, and of each the names of its headers. Values of cookies and headers are never shown, and a secret in an address, a body or an answer is replaced by `REDACTED`.
 
 Many pages ask only when somebody scrolls or clicks. So `requests` scrolls through the page, and takes `--click` and `--reads` as `look` does. A request that was held back is listed as `held back`, and the command goes on: this is how an agent sees what a button does without doing it.
+
+`ask [<profile>] <page> <address>` asks one address of the page's API, once, from inside that page. It opens the page and scrolls through it, and takes `--click` and `--reads` as `requests` does, so that the page sends what it sends. Then it sends one GET as `call` does, with the same pace and the same refusals. `--like <text>` copies the headers of a request that the page sent; without it the cookies go along when the address belongs to the same site as the page. It prints the status and the answer, and saves the answer as `answer.json` or `answer.txt`. It takes text and JSON only, and a secret in them is replaced as in `requests`. So an agent sees what an API answers before it writes a script.
 
 ## Learned scripts
 
@@ -110,18 +115,22 @@ A script is a folder: `script.mjs`, and `About.md` with what it does, which page
 
 ## What a command ends with
 
-0 done · 1 failed · 2 wrong command · 3 signed out · 4 the page refused · 75 the browser is busy · 130 and 143 stopped from outside, with its tabs closed. An error is one sentence that says what to do; of what the browser or a script says, only the first line is shown.
+0 done · 1 failed · 2 wrong command · 3 signed out · 4 the page refused · 75 the browser is busy · 130 and 143 stopped from outside, with its tabs closed. A hang-up, as when a terminal closes, counts as a request to end. An error is one sentence that says what to do; of what the browser or a script says, only the first line is shown.
 
 `status` says whether Concierge works. It asks no page, starts nothing and changes nothing.
 
 ```
 $ concierge status
-concierge 0.1.0 works: 2 profiles, home (its browser runs), work
+concierge 0.2.0 works: 2 profiles, home (its browser runs), work
 $ concierge status
-concierge 0.1.0 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
+concierge 0.2.0 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
 ```
 
-A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.1.0 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
+A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.2.0 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
+
+A profile in which nobody signed in yet is named as such also when others work: `concierge 0.2.0 works: 2 profiles, home (its browser runs), work (nobody signed in yet)`. It ends with 0 then.
+
+When the last start of Chromium failed for want of a system library or of a sandbox, `status` says so with what mends it and ends with 1. It starts nothing to know it: the failed start leaves a note beside the profiles, and the next good one takes it away.
 
 ## How an agent learns of it
 
@@ -131,7 +140,39 @@ The line: `A signed-in browser stands here: concierge. For a page without an API
 
 The skill says, in this order: when to use it, look among the learned scripts first, then find the API of the page, then write the script with its `About.md`, and clicking last; that only the person signs in, and how to ask them; that a refusal ends it, and that Concierge keeps the pace by itself; that what was learned about a page goes into `About.md` in the same session, a trap and a broken way included, so that nobody learns it twice, and a line that proved wrong is replaced; that a write needs the person's yes to exactly that; what the exit codes mean; and how to report a fault of Concierge.
 
+## From another computer
+
+The browser stands where the person signs in, for example on their laptop. The agents often work elsewhere, on a server or in a virtual machine. They use the same commands there:
+
+```
+attic$ concierge look https://quotes.toscrape.com --picture
+profile: garden (the area of this folder), on laptop
+...
+written: /home/you/.oma/concierge/data/results/2027-05-12 10.15.02 look-quotes.toscrape.com
+```
+
+- **On the asking computer** `config.json` says `"browser": "elsewhere"`. `look`, `requests`, `check`, `ask`, `run` and `scripts` then go to the computer with the browser. The profile is found there by the area of the folder, as ever, and its name goes along. What the command says comes back line by line, and the folder of results is written on the asking computer; none of it stays on the other. The other commands end with 2 and say on which computer they work, but `status`.
+- **On the computer with the browser** `config.json` names who may ask, and for which profiles:
+
+  ```json
+  { "computers": { "attic": { "ssh": "attic", "profiles": ["garden"] } } }
+  ```
+
+  `ssh` is the one word that the person types after `ssh`. `"command"` says where `concierge` lies there, when it is not in the usual places. A profile that is not in the list ends the command with 2, and the sentence names those that are.
+- **The computer with the browser connects.** `concierge serve` runs there as a service and holds one SSH connection to each computer it knows. The asking computer has no key to it, and nothing listens on the network. A connection that breaks or falls silent is made again. A `serve` that starts first ends the commands that an earlier one left running.
+- **One asking computer has one computer with a browser at a time,** the one that connected last. The other one says so once in its log, finishes what it was asked, and comes back after ten minutes.
+- **No program comes from another computer.** `run` takes only the name of a script that lies in that profile's folder on the computer with the browser, never a path.
+- **From another computer it only reads.** `--reads` ends with 2. An API that reads by POST needs a script, and that is written on the computer with the browser. An address of that computer itself, such as `localhost`, or of a private network, such as a router at home, is refused too, also when a page leads there. Tabs of the person in the same browser are not held to this, and neither is a worker that a site shares with such a tab.
+- **These limits stop mistakes.** They are no wall against somebody who means harm: a script on the computer with the browser may do anything, and a page can find ways past them. So a profile is given only to a computer that the person trusts with what its pages show.
+- **What comes back** is what an agent on the computer with the browser would get: the page as the person sees it, its files, what a script saved. The profile itself, with its cookies and tokens, never travels. So a computer is given only the profiles whose pages it may see.
+- **When nobody answers,** because the laptop sleeps or `serve` does not run, the command says so and waits. An hour, or `--wait`, is the time for everything: for the line and for the turn at the browser. Then it ends with 75. Ctrl-C ends it here and there. `--wait 0` still gives the other computer five seconds to answer. A connection that breaks in the middle ends the command with 1 on the asking computer, and what had come is kept and named as not whole. On the computer with the browser the command is stopped, and killed when it has not ended within five seconds. Nothing is asked a second time by itself. A fault in one command ends that command with 1 and one sentence; `serve` goes on.
+- What a command says names no folder of the other computer: `written:` names the one here, and `scripts` says on which computer they lie.
+- `status` on the asking computer says whether the other one answers, and which profiles it may use.
+- Both computers need at least 0.2.0. When the two do not understand each other, the message, or the log of `serve`, says which side to update.
+- A file whose name is not a plain name is left out and named under `missing`.
+
+In the skill: an agent elsewhere that found something worth keeping hands over the text of an `About.md`: the page, the addresses, what the answers look like, the traps. An agent on the computer with the browser writes the script from it, reads it, and puts it into the folder.
+
 ## Later, one line each
 - A site that refused is remembered, so that no other command asks it again at once. `(not built yet)`
 - A script runs on a schedule; when it fails, one agent looks for the cause and no second one starts. `(not built yet)`
-- An agent on another computer asks for something and gets the result with what is missing. `(not built yet)`

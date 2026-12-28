@@ -61,7 +61,7 @@ function contract(side: string, make: (t: TestContext, held: Held) => Side) {
 }
 
 contract('simulated', (_t, { cards, origins = {} }) => {
-  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, now: 0 });
+  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   for (const [path, text] of Object.entries(cards)) computer.cards.set(`${computer.home}/${path}`, text);
   for (const [folder, address] of Object.entries(origins)) computer.origins.set(`${computer.home}/${folder}`, address);
   return { areas: simulatedAreas(computer, 1), home: computer.home };

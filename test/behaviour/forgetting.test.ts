@@ -26,7 +26,7 @@ test('status waits for a profile, then for a sign-in, then works and says whose 
   assert.equal(await signing.done, 0);
   await world.run('look', 'home', at('/'));
   const works = await world.run('status');
-  assert.deepEqual([works.code, works.out, works.err], [0, `${says} works: 2 profiles, home (its browser runs), work\n`, '']);
+  assert.deepEqual([works.code, works.out, works.err], [0, `${says} works: 2 profiles, home (its browser runs), work (nobody signed in yet)\n`, '']);
 });
 
 test('status says what is broken and what mends it, and that Chromium is still to be fetched is not', async () => {
@@ -179,4 +179,48 @@ test('profiles add finishes a cut forget before it makes the profile anew, and m
   assert.equal(made.code, 0, made.err);
   assert.deepEqual([world.computer.profiles.has('home'), world.computer.aside.length, world.computer.config], [true, 0, { profiles: {} }]);
   assert.equal((await world.run('status')).code, 3);
+});
+
+test('status names the profiles in which nobody signed in, also when others work', async () => {
+  const world = await openWorld({ description: village, profiles: ['home', 'work'] });
+  delete world.computer.profiles.get('home')!.unsigned;
+  world.computer.fetched = true;
+  const status = await world.run('status');
+  assert.equal(status.code, 0, status.out);
+  assert.match(status.out, /works: 2 profiles, home, work \(nobody signed in yet\)\n$/);
+  await world.run('look', 'work', `${village.origin}/`);
+  assert.match((await world.run('status')).out, /work \(its browser runs, nobody signed in yet\)/);
+});
+
+test('status says that the last start of Chromium lacked something, until a start succeeds', async () => {
+  const world = await openWorld({ description: village });
+  world.computer.cannotStart = 'Chromium lacks system libraries: run "the made-up command"';
+  assert.equal((await world.run('look', 'home', `${village.origin}/`)).code, 1);
+  const browsers = world.computer.browsers.length;
+  const status = await world.run('status');
+  assert.equal(status.code, 1, status.out);
+  assert.match(status.out, /is broken: Chromium lacks system libraries: run "the made-up command"\n$/);
+  assert.equal(world.computer.browsers.length, browsers, 'status starts nothing');
+  world.computer.cannotStart = null;
+  await world.run('look', 'home', `${village.origin}/`);
+  assert.doesNotMatch((await world.run('status')).out, /broken/);
+});
+
+test('close --all ends the browsers of all profiles, and a busy one ends it with 75 after the others', async () => {
+  const world = await openWorld({ description: village, profiles: ['garden', 'home', 'work'] });
+  for (const name of ['garden', 'home', 'work']) await world.run('look', name, `${village.origin}/`);
+  await world.hold('open');
+  const looking = await world.start('look', 'garden', `${village.origin}/`);
+  await world.reached('open');
+  const closed = await world.run('close', '--all', '--wait', '0');
+  assert.equal(closed.code, 75, closed.err);
+  assert.match(closed.err, /busy.*look/);
+  assert.match(closed.out, /^the browser of "home" is closed\nthe browser of "work" is closed\n$/);
+  assert.equal(world.browsers('garden').length, 1);
+  await world.release('open');
+  assert.equal(await looking.done, 0, looking.err);
+  const rest = await world.run('close', '--all');
+  assert.equal(rest.code, 0, rest.err);
+  assert.match(rest.out, /"garden" is closed\nno browser of "home" runs\nno browser of "work" runs/);
+  assert.equal((await world.run('close', 'home', '--all')).code, 2);
 });

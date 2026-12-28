@@ -1,3 +1,6 @@
+import { refusedFor } from '../browser/domain/limits.ts';
+import { GOES_FAR } from '../far/domain/parts.ts';
+import { isWebAddress, noWebAddress } from '../shared/domain/address.ts';
 import { makeApp, type App, type Ports } from '../app.ts';
 import { isRefusal, refuse, type Kind, type Outcome, type Refusal } from '../shared/domain/refusal.ts';
 import { asItIs, safe, type Safe } from '../shared/domain/secrets.ts';
@@ -19,17 +22,34 @@ const HELP = `concierge: a signed-in browser for pages that have no API
       [--html] [--picture] [--files] [--click <text>] [--reads <text>] [--out <folder>]
   requests [<profile>] <url>       what the page asks its server for, also when scrolled and clicked
       [--match <text>] [--click <text>] [--reads <text>] [--out <folder>]
+  ask [<profile>] <page> <address> ask one address of the page's API, once, from inside that page
+      [--like <text>] [--click <text>] [--reads <text>] [--out <folder>]
   run [<profile>] <script> [--<name> <value>] [--out <folder>] [--most <calls>]
   scripts [<profile>]              the learned scripts of a profile, each with its page and what it does
   turns [<profile>]                who has the browser and who waits
-  close [<profile>]                end the browser of a profile
+  close [<profile>] | --all        end the browser of a profile, or of all profiles
   forget <profile> [--yes]         delete a profile with all its sign-ins; without --yes it only says so
   status                           whether Concierge works; asks no page and changes nothing
+  serve                            serve the computers that config.json names; runs until it is stopped
+  listen                           what "serve" starts over ssh on such a computer; not for people
+
+An address begins with http:// or https://; a file of the computer is no page.
 
 Without <profile> a command takes the one of the area of work of the folder it runs in.
 
 A click that would send anything but GET or HEAD is held back; --reads <text> lets through the
 addresses that hold that text and only read.
+
+From another computer: its config.json holds { "browser": "elsewhere" }. There look, requests, check, ask, run
+and scripts go to the computer with the browser, and the results are written here. On the computer with the browser
+"concierge serve" runs, and config.json names who may ask, and for which profiles:
+  { "computers": { "attic": { "ssh": "attic", "profiles": ["garden"] } } }
+"ssh" is the word typed after ssh; "command" says where concierge lies there, when it is not in the usual places.
+From there it only reads: no --reads, a script by its name alone, no address of the computer with the browser or of a
+private network. These limits stop mistakes; they are no wall against somebody who means harm.
+
+For "serve" alone, not for people: --asked-from-far <profiles> holds a command to what another computer may ask. Only these
+profiles; scripts by a plain name in the profile's folder; no --reads; no address of this computer or of a private network.
 
 Every command that waits for the browser takes [--wait <minutes>] (default 60).
 Ends with: 0 done, 1 failed, 2 wrong command, 3 signed out, 4 the page refused, 75 busy.
@@ -39,7 +59,9 @@ A script is a folder with script.mjs and About.md (lines "Does: ..." and "Page: 
   call(url, { like })   from inside the page; like = part of an address the page itself asked,
                         whose headers are copied, only for the same site
   call(url, { method: 'POST', body, reads: true })   for an API that reads by POST
-  call and the files of look ask one site one thing at a time within one command, half a second apart
+  --like <text> of ask   copies the headers of a request that the page sent; without it the cookies go
+                        along only to the page's own site
+  call, ask and the files of look ask one site one thing at a time within one command, half a second apart
                         (call(url, { pause: 2000 }) for longer); at 429 or 503 they wait as the site says.
                         A run sends 500 calls at most (--most); what the page asks by itself is not counted
   step()                between steps of a long script: lets a waiting command in
@@ -50,9 +72,9 @@ Files are in ~/.oma/concierge (CONCIERGE_HOME moves it). config/config.json may 
     "profiles": { "<name>": { "window": true, "scripts": "<a folder for it alone>" } } }
 `;
 
-const SWITCHES: Record<string, string[]> = { look: ['html', 'picture', 'files'], forget: ['yes'] };
+const SWITCHES: Record<string, string[]> = { look: ['html', 'picture', 'files'], forget: ['yes'], close: ['all'] };
 const MANY = ['click', 'reads'];
-const VALUES: Record<string, string[]> = { 'sign-in': ['wait'], check: ['wait'], look: ['click', 'reads', 'out', 'wait'], requests: ['match', 'click', 'reads', 'out', 'wait'], run: ['out', 'wait', 'most'], close: ['wait'], turns: [], forget: ['wait'], status: [], profiles: [], scripts: [] };
+const VALUES: Record<string, string[]> = { 'sign-in': ['wait'], check: ['wait'], look: ['click', 'reads', 'out', 'wait'], requests: ['match', 'click', 'reads', 'out', 'wait'], ask: ['like', 'click', 'reads', 'out', 'wait'], run: ['out', 'wait', 'most'], close: ['wait'], turns: [], forget: ['wait'], status: [], profiles: [], scripts: [], serve: [], listen: [] };
 
 export function parse(argv: string[]): Parsed {
   const [command, ...rest] = argv;
@@ -65,6 +87,13 @@ export function parse(argv: string[]): Parsed {
     const word = rest[i] as string;
     if (!word.startsWith('--')) { words.push(word); continue; }
     const [key = '', ...inline] = word.slice(2).split('=');
+    if (key === 'asked-from-far') {
+      const value = inline.length ? inline.join('=') : rest[++i];
+      // Said once, by `serve`: a second one could only come from the computer that asks.
+      if (flags[key] !== undefined || !value) return wrong(safe`--asked-from-far takes the profiles, once`);
+      flags[key] = value.split(',');
+      continue;
+    }
     if (SWITCHES[command]?.includes(key) && !inline.length) { flags[key] = true; continue; }
     const known = VALUES[command]?.includes(key);
     if (!known && command !== 'run') return wrong(safe`"${command}" takes no --${key}`);
@@ -82,17 +111,18 @@ export function parse(argv: string[]): Parsed {
   }
   const first = words[0] ?? '';
   // An address is never a profile's name, and a single word of `run` is the script.
-  const unnamed = (['sign-in', 'check', 'look', 'requests'].includes(command) && URL.canParse(first))
-    || (command === 'run' && words.length === 1) || (['turns', 'close', 'scripts'].includes(command) && !words.length);
+  const unnamed = (['sign-in', 'check', 'look', 'requests', 'ask'].includes(command) && URL.canParse(first))
+    || (command === 'run' && words.length === 1) || (['turns', 'close', 'scripts'].includes(command) && !words.length && !flags.all);
   if (unnamed) words.unshift('');
   if (flags.most !== undefined) {
     flags.most = Number(flags.most);
     if (!(Number.isInteger(flags.most) && (flags.most as number) >= 0)) return wrong(safe`--most takes a number of requests`);
   }
-  const [min, max] = { scripts: [1, 1], profiles: [0, 2], 'sign-in': [2, Infinity], check: [2, Infinity], look: [2, 2], requests: [2, 2], run: [2, 2], turns: [1, 1], close: [1, 1], forget: [1, 1], status: [0, 0] }[command] as [number, number];
+  const [min, max] = { scripts: [1, 1], profiles: [0, 2], 'sign-in': [2, Infinity], check: [2, Infinity], look: [2, 2], requests: [2, 2], ask: [3, 3], run: [2, 2], turns: [1, 1], close: [1, 1], forget: [1, 1], status: [0, 0], serve: [0, 0], listen: [0, 0] }[command] as [number, number];
+  if (flags.all) return words.length ? wrong(safe`"close --all" takes no profile`) : { command, name: null, words, flags, args };
   if (words.length < min || words.length > max) return wrong(safe`wrong number of words for "${command}"`);
-  const urls = ['sign-in', 'check', 'look', 'requests'].includes(command) ? words.slice(1) : [];
-  for (const url of urls) if (!URL.canParse(url)) return wrong(safe`"${url}" is not a full address`);
+  const urls = ['sign-in', 'check', 'look', 'requests', 'ask'].includes(command) ? words.slice(1) : [];
+  for (const url of urls) if (!isWebAddress(url)) return noWebAddress(url);
   return { command, name: unnamed ? null : words[0] ?? '', words, flags, args };
 }
 
@@ -104,29 +134,58 @@ function dispatch(app: App, { command, name, words, flags, args }: Exclude<Parse
     case 'sign-in': return app.signIn(name, words.slice(1), wait);
     case 'check': return app.check(name, words.slice(1), wait);
     case 'look': return app.look(name, second, flags);
+    case 'ask': return app.ask(name, second, words[2] ?? '', flags);
     case 'requests': return app.requests(name, second, flags);
     case 'run': return app.run(name, second, { ...flags, args });
     case 'scripts': return app.scripts(name);
     case 'turns': return app.turns(name);
-    case 'close': return app.close(name, wait);
+    case 'close': return flags.all ? app.closeAll(wait) : app.close(name, wait);
     case 'forget': return app.forget(first, flags);
     case 'status': return app.status();
+    case 'serve': return app.serve();
+    case 'listen': return app.listen();
     default: return Promise.resolve({ out: [asItIs(HELP)], err: [] });
   }
+}
+
+/** Commands that work on the computer that asks, too. */
+const WORKS_HERE = ['help', 'listen'];
+
+/** A command of a computer whose browser is on another one. */
+async function sendFar(app: App, { command, name, words, flags, args }: Exclude<Parsed, Refusal>): Promise<Outcome> {
+  if (command === 'status') return app.reachable();
+  if (!GOES_FAR.includes(command)) return { out: [], err: [], refusal: wrong(safe`"${command}" works only on the computer with the browser`) };
+  const { wait, out, ...rest } = flags;
+  const profile = name ?? await app.areaProfile();
+  return app.send({ command, profile, words: words.slice(1), flags: rest, args, byArea: name === null, wait: wait as number | undefined, out: out as string | undefined });
 }
 
 /** How one command comes in: its words, what it prints, and the code it ends with. */
 export function openDoor(ports: () => Ports, print: Print) {
   let app: App | null = null;
+  const asked = async (parsed: Exclude<Parsed, Refusal>): Promise<Outcome> => {
+    const { command, name, words, flags, args } = parsed;
+    const profiles = flags['asked-from-far'] as string[] | undefined;
+    const refusal = profiles && command !== 'help' && refusedFor({ profiles }, {
+      command, profile: name, flags, args, addresses: ['look', 'requests', 'check', 'ask'].includes(command) ? words.slice(1) : [],
+      ...(command === 'run' ? { script: words[1] ?? '' } : {}),
+    });
+    if (refusal) return { out: [], err: [], refusal };
+    app = makeApp(ports(), (line) => print.err(line), !!profiles, (line) => print.out(line));
+    // With it this computer serves another, so it has the browser.
+    if (!profiles && !WORKS_HERE.includes(command) && await app.away()) return sendFar(app, parsed);
+    return dispatch(app, parsed);
+  };
   return {
     async run(argv: string[]): Promise<number> {
       try {
         const parsed = parse(argv);
         const outcome = isRefusal(parsed)
           ? { out: [], err: [], refusal: parsed }
-          : await dispatch((app = makeApp(ports(), (line) => print.err(line))), parsed);
+          : await asked(parsed);
         for (const line of outcome.out) print.out(line);
         for (const line of outcome.err) print.err(line);
+        if (outcome.code !== undefined) return outcome.code;
         if (!outcome.refusal) return outcome.ends ? CODES[outcome.ends] : 0;
         print.err(safe`concierge: ${outcome.refusal.why}`);
         if (outcome.refusal.refused === 'wrong') print.err(safe`see "concierge help"`);

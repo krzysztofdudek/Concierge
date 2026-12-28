@@ -37,7 +37,7 @@ function contract(side: string, make: (t: TestContext) => Side) {
 }
 
 contract('simulated', () => {
-  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, now: 0 });
+  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   return {
     results: simulatedResults(computer, 1),
     named: '/made-up/named',

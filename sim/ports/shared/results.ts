@@ -9,6 +9,7 @@ export const simulatedResults = (computer: Computer, pid: number): Results => ({
     const path = out ?? `/made-up/results/${computer.results.size + 1} ${folderLabel(label)}`;
     const files = computer.results.get(path) ?? new Map();
     computer.results.set(path, files);
+    computer.folders.push({ pid, path });
     return {
       path,
       async write(name, data) {

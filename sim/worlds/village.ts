@@ -57,6 +57,22 @@ const site: Site = {
     '/slow-down': { status: 429 },
     '/captcha': { redirect: '/captcha/check' },
     '/captcha/check': { page: { title: 'Are you a person?', elements: [{ text: 'Pick every saw' }] } },
+    '/odd': { page: { title: 'Odd links', elements: [
+      { text: 'Odd links' }, { link: 'Written here', to: 'data:text/plain,inside' }, { link: 'On disk', to: 'file:///made-up/notes.txt', download: true },
+    ] } },
+    '/shelf': { page: { title: 'Shelf', elements: [{ text: 'The shelf' }], loads: [{ method: 'GET', path: 'http://api.hollowmere.example/api/shelf', headers: TOOL_KEY }] } },
+    '/api/shelf': { api: { shelf: ['saw'] }, needs: TOOL_KEY },
+    '/late': { page: { title: 'Late', elements: [{ text: 'Scroll for more' }], onScroll: [{ method: 'GET', path: '/api/late', headers: TOOL_KEY }] } },
+    '/api/late': { api: { late: ['rake'] }, needs: TOOL_KEY },
+    '/nearby': { page: { title: 'Nearby', elements: [
+      { text: 'Nearby' }, { link: 'By name', to: 'http://home.hollowmere.example/notes' }, { link: 'By number', to: 'http://127.0.0.1/notes' },
+      { link: 'Sent on', to: '/to-here' }, { link: 'A copy', to: '/to-here/copy.txt' },
+    ] } },
+    '/quiet': { page: { title: 'Quiet', elements: [{ text: 'Quiet' }], loads: [{ method: 'GET', path: 'http://localhost/notes' }] } },
+    '/to-here': { redirect: 'http://localhost/notes' },
+    '/to-here/copy.txt': { redirect: 'http://localhost/notes' },
+    '/notes': { api: { notes: 'of this computer' } },
+    '/poster': { file: 'a made-up picture', type: 'image/png' },
     '/again': { page: { title: 'Again', elements: [{ text: 'Once more' }], loads: [{ method: 'GET', path: '/api/once' }] } },
     '/busy': { page: { title: 'Busy', elements: [{ text: 'One moment' }], loads: [{ method: 'GET', path: '/api/busy' }] } },
     '/shrug': { page: { title: 'Shrug', elements: [{ text: 'Never mind' }], loads: [{ method: 'GET', path: '/api/locked' }] } },
@@ -69,6 +85,10 @@ export const village = {
   /** The made-up addresses of the site and of another site, in memory. */
   origin: 'http://tools.hollowmere.example',
   elsewhere: 'http://partner.example',
+  /** Where the site's own page asks its API besides itself. */
+  sibling: 'http://api.hollowmere.example',
+  /** A name that leads to this computer. */
+  here: ['home.hollowmere.example'],
   folder: 'hollowmere/shed',
   areas: [
     { name: 'Home', recognise: { folders: ['~/hollowmere/**'] } },

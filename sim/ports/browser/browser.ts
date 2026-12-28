@@ -53,6 +53,8 @@ export function simulatedBrowser(computer: Computer, pid: number): Browser {
       computer.writes.push({ pid, what: 'start', profile: name });
       if (!computer.fetched) { note('fetching Chromium into /made-up/browsers (once)'); computer.fetched = true; }
       await computer.gate(pid, 'spawn');
+      computer.startFailure = computer.cannotStart;
+      if (computer.cannotStart !== null) { note(computer.cannotStart); return false; }
       // One with a window opens with an empty tab of its own.
       const tabs = window ? [{ owner: 0, address: 'about:blank', signIn: false }] : [];
       const browser: SimBrowser = { pid: computer.nextPid(), profile: name, window, alive: true, tabs, ...(language ? { language } : {}) };
@@ -61,6 +63,18 @@ export function simulatedBrowser(computer: Computer, pid: number): Browser {
       await computer.gate(pid, 'start');
       profileOf(name).state = { pid: browser.pid, window, ws: `ws://127.0.0.1:1/${browser.pid}` };
       return true;
+    },
+    async failure() {
+      await computer.gate(pid);
+      return computer.startFailure;
+    },
+    async resolve(host) {
+      await computer.gate(pid);
+      const bare = host.replace(/^\[|\]$/g, '');
+      const literal = /^[\d.]+$/.test(bare) || bare.includes(':') ? [bare] : [];
+      // Every made-up name of a site leads somewhere public, unless the world says otherwise.
+      if (bare === 'localhost') return { at: ['127.0.0.1', '::1'], own: computer.own };
+      return { at: computer.names.get(bare) ?? (literal.length ? literal : /(^|\.)example$/.test(bare) ? ['203.0.113.5'] : []), own: computer.own };
     },
     end,
   };
@@ -77,6 +91,7 @@ function session(computer: Computer, pid: number, browser: SimBrowser): Session 
       if (!browser.alive) throw new Error('the browser is gone');
       const tab: SimTab = { owner: pid, address: 'about:blank', signIn: false, ...(owner ? { of: owner.pid } : {}) };
       browser.tabs.push(tab);
+      computer.opened.push({ pid, profile: browser.profile });
       return tabOf(computer, pid, browser, tab);
     },
     tabCount: () => browser.tabs.length,
@@ -110,6 +125,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   let armed = false;
   let allows: (method: string, address: string) => boolean = () => true;
   const held: Heard[] = [];
+  let fence: { allows(address: string): Promise<boolean>; kept(address: string, page: boolean): void } | null = null;
 
   const there = async (operation?: string) => {
     await computer.gate(pid, operation);
@@ -136,18 +152,23 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   }
 
   /** One request and, unless it is held back, its answer. */
-  async function send(address: string, sends: Sends, sent: Parameters<typeof heard>[2] & { quiet?: boolean } = {}): Promise<{ request: Heard; response: Response | null }> {
+  async function send(address: string, sends: Sends, sent: Parameters<typeof heard>[2] & { quiet?: boolean } = {}): Promise<{ request: Heard; response: Response | null; kept?: boolean }> {
     const body = sent.body ?? (sends.body === undefined ? undefined : JSON.stringify(sends.body));
     const request = heard(address, sends, { ...sent, ...(body === undefined ? {} : { body }) });
     // A file is fetched beside the page, so its listeners hear nothing of it.
     const hearing = sent.quiet ? [] : listeners;
     for (const one of hearing) one.asked?.(request);
+    if (fence && !(await fence.allows(address))) {
+      // A file that is not asked is only missing, and whoever fetches it hears that.
+      if (!sent.quiet) fence.kept(address, sent.navigation ?? false);
+      return { request, response: null, kept: true };
+    }
     if (armed && !allows(sends.method, address)) { held.push(request); return { request, response: null }; }
     await there('answer');
     const url = new URL(address);
     computer.reached.push({ method: sends.method, address, command: pid });
     const headers = await request.headers();
-    const response: Response = url.origin === computer.origin
+    const response: Response = url.origin === computer.origin || url.origin === computer.sibling
       ? answer(computer.site, { method: sends.method, path: url.pathname + url.search, headers, ...(body === undefined ? {} : { body }) }, computer)
       : { status: 200, type: 'application/json', body: '{}', headers: { 'content-type': 'application/json' }, member: false };
     const cookie = response.headers['set-cookie']?.split(';')[0];
@@ -171,11 +192,15 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
 
   /** A navigation, followed through its redirects, and then what the page asks for by itself. */
   async function go(address: string, sends: Sends = { method: 'GET', path: address }): Promise<{ came: true } | { came: false; why: string }> {
-    if (![computer.origin, computer.elsewhere].includes(originOf(address))) return { came: false, why: 'net::ERR_NAME_NOT_RESOLVED' };
+    // As a real browser does for a page's own data: and blob:, and for a script that goes to a file.
+    if (/^file:/.test(address) && fence) { fence.kept(address, true); return { came: false, why: 'net::ERR_BLOCKED_BY_CLIENT' }; }
+    if (/^(data|blob|file):/.test(address)) { now = { address, page: null, member: false, scrolled: false }; tab.address = address; return { came: true }; }
+    if (![computer.origin, computer.elsewhere, computer.sibling].includes(originOf(address)) && !computer.names.has(new URL(address).hostname) && !/^(localhost|[\d.]+|\[[\da-f:]+\])$/.test(new URL(address).hostname)) return { came: false, why: 'net::ERR_NAME_NOT_RESOLVED' };
     let at = address;
     let how = sends;
     for (let hop = 0; hop < 5; hop++) {
-      const { response } = await send(at, how, { navigation: true, first: address, site: originOf(now.address) });
+      const { response, kept } = await send(at, how, { navigation: true, first: address, site: originOf(now.address) });
+      if (kept) return { came: false, why: 'net::ERR_BLOCKED_BY_CLIENT' };
       if (!response) return { came: true };
       const next = response.headers.location;
       if (next) { at = new URL(next, at).href; how = { method: 'GET', path: at }; continue; }
@@ -311,6 +336,10 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       await there();
       allows = allowed;
       return { arm: () => { armed = true; }, held: () => held, stop: async () => { armed = false; } };
+    },
+    async guard(allows, kept) {
+      await there();
+      fence = { allows, kept };
     },
     scriptPage,
     async gone() {

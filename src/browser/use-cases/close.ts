@@ -1,5 +1,5 @@
-import { done, failed, isRefusal, type Outcome } from '../../shared/domain/refusal.ts';
-import { safe } from '../../shared/domain/secrets.ts';
+import { done, failed, isRefusal, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { safe, type Safe } from '../../shared/domain/secrets.ts';
 import { known, turnOf, type Command } from './command.ts';
 import { describe } from './turn.ts';
 
@@ -16,6 +16,21 @@ export async function close(command: Command, name: string, waitMin?: number): P
     await turn.release();
     command.turns.delete(turn);
   }
+}
+
+/** One after the other, so that a busy profile keeps none of the others open. */
+export async function closeAll(command: Command, waitMin?: number): Promise<Outcome> {
+  const names = await command.profiles.list();
+  if (!names.length) return done([safe`there is no profile, so no browser runs`]);
+  const out: Safe[] = [];
+  const not: Refusal[] = [];
+  for (const name of names) {
+    const one = await close(command, name, waitMin);
+    out.push(...one.out);
+    if (one.refusal) not.push(one.refusal);
+  }
+  const [first, ...others] = [...not.filter((one) => one.refused === 'busy'), ...not.filter((one) => one.refused !== 'busy')];
+  return first ? failed(first, out, others.map((one) => one.why)) : done(out);
 }
 
 export async function turns(command: Command, name: string): Promise<Outcome> {

@@ -6,6 +6,7 @@ import { isProfileName } from '../domain/profile.ts';
 import type { Browser, Session, Tab } from '../ports/browser.ts';
 import type { Profiles } from '../ports/profiles.ts';
 import type { Queue } from '../ports/queue.ts';
+import type { Fence } from './fence.ts';
 import { takeTurn, type Turn } from './turn.ts';
 
 export const DEFAULT_WAIT_MIN = 60;
@@ -16,6 +17,8 @@ export type Command = {
   tabs: Set<Tab>; turns: Set<Turn>;
   /** Set once the command is told to stop from outside. */
   stopping?: boolean;
+  /** Set when another computer asked for the command. */
+  fence?: Fence;
 };
 
 export const badName = (name: string): Refusal | null => isProfileName(name)
@@ -97,7 +100,10 @@ export async function withTab<T>(command: Command, name: string, what: string, w
     command.tabs.add(tab);
     turn.tabs = true;
     await found.tidy();
-    const result = await work(tab, turn);
+    await command.fence?.around(tab);
+    const done = await work(tab, turn);
+    // Whatever the work made of it, a page that was kept back is why it did not come to what was asked.
+    const result = (command.fence?.refusal() as T | undefined) ?? done;
     return isRefusal(result) ? (windowNote(result, session.window, name) as T) : result;
   } finally {
     if (tab) { await tab.close(); command.tabs.delete(tab); }

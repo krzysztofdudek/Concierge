@@ -2,10 +2,12 @@
 // disconnect. What is needed to attach again is in `concierge.json` in its profile.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lookup } from 'node:dns/promises';
 import { get } from 'node:http';
 import { createRequire } from 'node:module';
+import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Browser as Chromium, BrowserContext, Frame, Page, Request, Response } from 'playwright-core';
+import type { Browser as Chromium, BrowserContext, CDPSession, Frame, Page, Request, Response } from 'playwright-core';
 import type { Clock } from '../../../shared/ports/clock.ts';
 import { namesFolder, type BrowserState, type Owner } from '../../domain/profile.ts';
 import type { Answered, Browser, Heard, Session, Tab } from '../../ports/browser.ts';
@@ -127,6 +129,8 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
   const folderOf = (profile: string) => join(home, 'data', 'local', 'profiles', profile);
   const stateOf = (profile: string) => join(folderOf(profile), 'concierge.json');
   const tabsOf = (profile: string) => join(folderOf(profile), 'tabs');
+  /** Beside the profiles, for `status`, which starts nothing. */
+  const failureFile = join(home, 'data', 'local', 'chromium-cannot-start.json');
 
   /** What is written down; when that cannot be read, what runs. */
   function readState(profile: string): BrowserState | null {
@@ -243,12 +247,25 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
         address = addressIn(folder) ?? '';
         return address !== '' || ended;
       }, clock.now() + 30_000);
-      if (address) { write(address); return true; }
+      if (address) { write(address); rmSync(failureFile, { force: true }); return true; }
       if (!ended) child.kill('SIGKILL');
       rmSync(stateOf(profile), { force: true });
       const why = atOnce ? whyNot(exe, folder) : null;
-      if (why) note(why);
+      if (why) { note(why); writeJson(failureFile, { why }); } else rmSync(failureFile, { force: true });
       return false;
+    },
+
+    async failure() {
+      return readJson<{ why?: string }>(failureFile)?.why ?? null;
+    },
+
+    async resolve(host) {
+      const own = Object.values(networkInterfaces()).flatMap((one) => one ?? []).map((one) => one.address);
+      try {
+        return { at: (await lookup(host.replace(/^\[|\]$/g, ''), { all: true })).map((one) => one.address), own };
+      } catch {
+        return { at: [], own }; // a name that leads nowhere is an answer of the world
+      }
     },
 
     async end(profile) {
@@ -337,6 +354,54 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     one.on('requestfailed', over);
   };
   follow(page);
+
+  let unguard = async () => {};
+  let fence: { allows(address: string): Promise<boolean>; kept(address: string, page: boolean): void } | null = null;
+
+  /**
+   * Whether the request of this frame or worker comes from a tab that is not of this one: a person's, or another
+   * command's. A frame of another site has a session of its own; a service or shared worker asks under its own name and
+   * serves every tab of its site.
+   */
+  async function theirs(talk: CDPSession, frame: string | undefined) {
+    const { targetInfos } = await talk.send('Target.getTargets');
+    const worker = targetInfos.find((one) => one.targetId === frame && one.type.endsWith('_worker'));
+    for (const other of context.pages()) {
+      let opener: Page | null = other;
+      while (opener && !own.has(opener)) opener = await opener.opener();
+      if (opener) continue;
+      if (worker) {
+        if (other.frames().some((one) => originOf(one.url()) === originOf(worker.url))) return true;
+        continue;
+      }
+      for (const one of other.frames()) {
+        // A frame of the same site has none, and stands in the tree of the one around it.
+        const session = await context.newCDPSession(one).catch(() => null /* any refusal means that it has no session */);
+        if (!session) continue;
+        type Tree = { frame: { id: string }; childFrames?: Tree[] };
+        const holds = (tree: Tree): boolean => tree.frame.id === frame || (tree.childFrames ?? []).some(holds);
+        const found = holds((await session.send('Page.getFrameTree')).frameTree);
+        await session.detach();
+        if (found) return true;
+      }
+    }
+    return false;
+  }
+
+  // What the requests do not show: a socket, and a file of this computer that a page is told to go to.
+  async function watched(one: Page, { allows, kept }: NonNullable<typeof fence>) {
+    one.on('framenavigated', (frame) => {
+      if (!/^file:/i.test(frame.url())) return;
+      kept(frame.url(), true);
+      void one.close().catch(() => { /* gone already */ });
+    });
+    one.on('popup', (popup) => void watched(popup, { allows, kept }).catch(() => { /* it closed at once */ }));
+    await one.routeWebSocket(/.*/, async (socket) => {
+      if (await allows(socket.url())) { socket.connectToServer(); return; }
+      kept(socket.url(), false);
+      await socket.close();
+    });
+  }
 
   const ids = new WeakMap<Request, number>();
   let next = 0;
@@ -447,8 +512,15 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       // With the name the browser gives itself.
       const agent = await page.evaluate(() => navigator.userAgent);
       try {
-        const response = await context.request.get(address, { headers: { 'user-agent': agent }, timeout: 60_000 });
-        return { came: true, status: response.status(), address: response.url(), challenge: response.headers()['cf-mitigated'] ?? null, retryAfter: response.headers()['retry-after'] ?? null, body: await response.body() };
+        // With a fence the redirects are followed here, one by one, so that each address is asked about first.
+        for (let at = address, hop = 0; hop <= 20; hop++) {
+          if (fence && !(await fence.allows(at))) return { came: false, why: `${at} is not asked` };
+          const response = await context.request.get(at, { headers: { 'user-agent': agent }, timeout: 60_000, ...(fence ? { maxRedirects: 0 } : {}) });
+          const next = response.headers().location;
+          if (fence && next && response.status() >= 300 && response.status() < 400) { at = new URL(next, at).href; continue; }
+          return { came: true, status: response.status(), address: response.url(), challenge: response.headers()['cf-mitigated'] ?? null, retryAfter: response.headers()['retry-after'] ?? null, body: await response.body() };
+        }
+        return { came: false, why: 'too many redirects' };
       } catch (e) {
         return { came: false, why: firstLine(e) }; // a file that does not come is named as missing
       }
@@ -499,6 +571,19 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
         },
       };
     },
+    async guard(allows, kept) {
+      fence = { allows, kept };
+      // Only the browser's own session hears every request: a page's misses frames of other sites and new windows.
+      const talk = await (context.browser() as Chromium).newBrowserCDPSession();
+      talk.on('Fetch.requestPaused', ({ requestId, request, resourceType, frameId }) => void (async () => {
+        if ((await allows(request.url)) || (await theirs(talk, frameId))) return talk.send('Fetch.continueRequest', { requestId });
+        kept(request.url, resourceType === 'Document');
+        return talk.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+      })().catch(() => { /* the request or the browser is gone */ }));
+      await talk.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+      unguard = () => talk.detach().catch(() => { /* the browser is gone */ });
+      await watched(page, fence);
+    },
     scriptPage: () => page,
     gone: () => new Promise((gone) => {
       if (page.isClosed()) return gone();
@@ -507,6 +592,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     }),
     async close() {
       await Promise.all([...own].map((one) => one.close().catch(() => { /* gone already */ })));
+      await unguard();
     },
   };
 }

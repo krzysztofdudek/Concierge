@@ -8,7 +8,7 @@
       "name": "concierge",
       "source": "./",
       "description": "A skill for coding agents: use the concierge command and its signed-in browser for a page that has no API or sits behind a sign-in.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "skills": [
         "./skills/concierge"
       ],

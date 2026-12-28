@@ -41,6 +41,7 @@ It saves all 100 quotes, and the next time nobody has to look at the page again.
 |---|---|
 | `look` | gives the text of a page as you see it, with a picture, the HTML or the linked files if asked |
 | `requests` | lists what the page asks its server for |
+| `ask` | asks one address of the page's API and prints the answer |
 | `run` | runs a learned script |
 | `scripts` | lists the learned scripts and what each one does |
 | `check` | says which addresses open signed in |
@@ -50,6 +51,26 @@ It saves all 100 quotes, and the next time nobody has to look at the page again.
 | `status` | says whether Concierge works |
 
 `concierge help` has the rest. Your scripts lie in a folder of yours. I keep mine in a private repository.
+
+## From another computer
+
+The browser stays on the computer where you sign in, for example your laptop. Your agents can work on another one, a server or a virtual machine, and type the same commands there. Both need Concierge 0.2.0 or newer.
+
+On the other computer, `~/.oma/concierge/config/config.json` says:
+
+```json
+{ "browser": "elsewhere" }
+```
+
+On the laptop it names who may ask, and for which profiles:
+
+```json
+{ "computers": { "attic": { "ssh": "attic", "profiles": ["garden"] } } }
+```
+
+`ssh` is the word you type after `ssh`. Signing in there has to work with a key, without a password prompt. Then run `concierge serve` on the laptop and keep it running. The laptop connects out. The other computer gets no key to it, and nothing listens on the network.
+
+`look`, `requests`, `check`, `ask`, `run` and `scripts` work from there. The results are written there. Cookies and tokens stay on the laptop. From there Concierge only reads: it takes no `--reads`, runs only scripts that already lie on the laptop, and refuses addresses of the laptop itself and of private networks. These limits stop mistakes. They are no wall against somebody who means harm, so give a profile only to a computer that you trust with what its pages show.
 
 ## What it will not do
 

@@ -71,7 +71,7 @@ function contract(side: string, make: (t: TestContext, config?: unknown) => Prof
 }
 
 contract('simulated', (_t, config) => {
-  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, now: 0 });
+  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   computer.config = config;
   return simulatedProfiles(computer, 1);
 });

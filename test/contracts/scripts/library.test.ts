@@ -32,7 +32,7 @@ function contract(side: string, make: (t: TestContext) => Library) {
 }
 
 contract('simulated', () => {
-  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, now: 0 });
+  const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   computer.scripts.set('told', { about: 'Does: tells.\n', run: ({ word }) => word });
   computer.scripts.set('bare', { about: null, run: () => {} });
   computer.config = { profiles: { apart: { scripts: '/made-up/apart' } } };
