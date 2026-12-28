@@ -39,6 +39,7 @@ export async function serve(at: Serving): Promise<Outcome> {
   let computers: Computer[] = [];
   let lastSaid = '';
   let tick = clock.now();
+  let written = '';
 
   async function settings() {
     const read = await program.settings();
@@ -200,6 +201,12 @@ export async function serve(at: Serving): Promise<Outcome> {
       if (!links.has(computer.name)) links.set(computer.name, { computer, line: null, got: null, ready: false, last: 0, beat: 0, next: 0, delay: FIRST_DELAY, jobs: new Map(), taken: false, toldTaken: false });
     }
     for (const link of links.values()) step(link);
+    const connected = [...links.values()].filter((one) => one.ready).map((one) => one.computer.name);
+    // With no computer named, `status` asks for no note.
+    if (computers.length && JSON.stringify(connected) !== written) {
+      await program.note(connected);
+      written = JSON.stringify(connected);
+    }
     await Promise.race([clock.wait(news, clock.now() + TICK), ...running]);
   }
   for (const link of links.values()) drop(link);

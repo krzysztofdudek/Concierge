@@ -9,10 +9,10 @@ import { makeNet, simulatedWire } from '../../../sim/ports/far/wire.ts';
 import { village } from '../../../sim/worlds/village.ts';
 import { sshWire } from '../../../src/far/adapters/wire/ssh.ts';
 import type { Line, Over, Wire } from '../../../src/far/ports/wire.ts';
-import { scratch } from '../../driver/real.ts';
+import { carriedNames, got as names, marked, scratch } from '../../driver/real.ts';
 
 /** The computer that connects, and two commands of the computer it connects to. */
-type Side = { laptop: Wire; server: Wire; newer: Wire; host: string };
+type Side = { laptop: Wire; server: Wire; newer: Wire; host: string; keeps?: string[] };
 
 /** What a line brought, one by one. */
 function hear(line: Line) {
@@ -35,10 +35,12 @@ function hear(line: Line) {
 
 function contract(side: string, make: (t: TestContext) => Side) {
   test(`${side} wire: a line to another computer carries messages both ways and says why it is over`, async (t) => {
-    const { laptop, host } = make(t);
+    const { laptop, host, keeps } = make(t);
     const line = laptop.reach({ ssh: host, command: null });
     const got = hear(line);
-    assert.equal((await got.next()).t, 'ready');
+    const ready = await got.next() as { t: string; env?: Record<string, string> };
+    assert.equal(ready.t, 'ready');
+    if (keeps) assert.deepEqual(names(ready.env!), keeps);
     line.send({ t: 'echo', text: 'zażółć\n{"not":"a second message"}' });
     assert.deepEqual(await got.next(), { t: 'echo', text: 'zażółć\n{"not":"a second message"}' });
     line.send({ t: 'quit' });
@@ -89,7 +91,7 @@ contract('simulated', () => {
 
 /** Stands for `ssh`: it greets as a shell may, and then is the far end itself. */
 const FAKE_SSH = `#!${process.execPath}
-process.stdout.write('Welcome to the attic\\n' + JSON.stringify({ t: 'ready', args: process.argv.slice(2) }) + '\\n');
+process.stdout.write('Welcome to the attic\\n' + JSON.stringify({ t: 'ready', args: process.argv.slice(2), env: process.env }) + '\\n');
 let rest = '';
 process.stdin.setEncoding('utf8').on('data', (part) => {
   const lines = (rest + part).split('\\n');
@@ -106,8 +108,8 @@ contract('real', (t) => {
   const ssh = join(home, 'ssh');
   writeFileSync(ssh, FAKE_SSH);
   chmodSync(ssh, 0o700);
-  const wire = () => sshWire({ home, ssh, input: new PassThrough(), output: new PassThrough() });
-  return { laptop: wire(), server: wire(), newer: wire(), host: 'attic' };
+  const wire = () => sshWire({ home, ssh, env: marked, input: new PassThrough(), output: new PassThrough() });
+  return { laptop: wire(), server: wire(), newer: wire(), host: 'attic', keeps: [...carriedNames, 'SSH_AUTH_SOCK'].sort() };
 });
 
 test('real wire: ssh is asked for no terminal, no forwarding and no password, and the host is one word', async (t) => {
@@ -117,7 +119,7 @@ test('real wire: ssh is asked for no terminal, no forwarding and no password, an
   chmodSync(echo, 0o700);
   const input = new PassThrough();
   const output = new PassThrough();
-  const stdio = sshWire({ home, input, output }).stdio();
+  const stdio = sshWire({ home, env: process.env, input, output }).stdio();
   const got = hear(stdio);
   input.end('not a message\n{"t":"ready"}\n');
   assert.deepEqual(await got.next(), { t: 'ready' });

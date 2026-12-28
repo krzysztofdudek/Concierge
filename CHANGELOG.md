@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 (2026-12-28)
+
+### Changed
+
+- Chromium, `ssh` and the commands that `serve` starts get only the environment variables they need: the usual ones of your account, your language and time zone, the proxy variables, and on Linux those of your desktop. `ssh` also gets `SSH_AUTH_SOCK`. If one of them needed another variable of yours, it no longer gets it.
+- `status` on the computer with the browser says whether `concierge serve` runs and which of the computers in `config.json` are connected. It ends with 1 when `config.json` names computers and `serve` does not run.
+- `status` on the other computer says since when the computer with the browser is not connected. If no connection is recorded there yet, it says what to put into `config.json` there.
+
+### Fixed
+
+- The browser no longer closes when the agent session in which it was started ends.
+
 ## 0.2.0 (2026-12-28)
 
 ### Added

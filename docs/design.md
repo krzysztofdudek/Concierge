@@ -49,6 +49,7 @@ The person signs in once. The agent looks for what the page itself asks its serv
 ## The browser
 
 - It is a process of its own that outlives every command. Commands attach to it, open their own tabs and close only those. No command owns it, so none closes it on another.
+- It outlives the session of the agent that started it too. An agent program ends, also long after a command, what it saw running below itself. So Chromium is nobody's child from its first moment. The environment of an agent holds tokens, which do not belong into a browser. So Chromium gets an environment of its own: `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TMPDIR`, `TZ`, `LANG`, the `LC_` names of a locale and the proxy variables; on Linux also `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_*`, `DBUS_SESSION_BUS_ADDRESS`, `XMODIFIERS`, `GTK_IM_MODULE`, `QT_IM_MODULE`, `PULSE_SERVER`, `FONTCONFIG_*` and `LD_LIBRARY_PATH`. Chromium also gets `LANGUAGE` on Linux where `config.json` gives a language, and what the shell that starts it sets itself, such as `PWD` and `SHLVL`. Nothing else of the person's, whatever its name. The same holds for a command that `serve` starts, which also gets `CONCIERGE_HOME` and `CONCIERGE_BROWSERS`, and for `ssh`, which also gets `SSH_AUTH_SOCK`.
 - It runs in the background. It has a window during `sign-in`, or always when the profile says `"window": true`.
 - `close --all` ends the browsers of all profiles, one after the other in the turn of each, and says each. A profile that stays busy past `--wait` ends it with 75, after the others are done.
 - Only `close` ends it, or a `sign-in` that needs a window where there is none, or the next command after the person closed the window. Each waits until no script has a tab open.
@@ -121,16 +122,25 @@ A script is a folder: `script.mjs`, and `About.md` with what it does, which page
 
 ```
 $ concierge status
-concierge 0.2.0 works: 2 profiles, home (its browser runs), work
+concierge 0.2.1 works: 2 profiles, home (its browser runs), work
 $ concierge status
-concierge 0.2.0 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
+concierge 0.2.1 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
 ```
 
-A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.2.0 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
+A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.2.1 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
 
-A profile in which nobody signed in yet is named as such also when others work: `concierge 0.2.0 works: 2 profiles, home (its browser runs), work (nobody signed in yet)`. It ends with 0 then.
+A profile in which nobody signed in yet is named as such also when others work: `concierge 0.2.1 works: 2 profiles, home (its browser runs), work (nobody signed in yet)`. It ends with 0 then.
 
 When the last start of Chromium failed for want of a system library or of a sandbox, `status` says so with what mends it and ends with 1. It starts nothing to know it: the failed start leaves a note beside the profiles, and the next good one takes it away.
+
+On the computer with the browser, when `computers` in `config.json` names others, the line also says whether `serve` runs and which of them are connected. `status` reads that from a note that `serve` keeps, and never asks it:
+
+```
+$ concierge status
+concierge 0.2.1 works: 2 profiles, garden, home; "concierge serve" runs: attic connected, den not connected
+```
+
+A computer that is not connected is named and is not broken. A `serve` that does not run is: `status` ends with 1 and says how it is started.
 
 ## How an agent learns of it
 
@@ -167,7 +177,7 @@ written: /home/you/.oma/concierge/data/results/2027-05-12 10.15.02 look-quotes.t
 - **What comes back** is what an agent on the computer with the browser would get: the page as the person sees it, its files, what a script saved. The profile itself, with its cookies and tokens, never travels. So a computer is given only the profiles whose pages it may see.
 - **When nobody answers,** because the laptop sleeps or `serve` does not run, the command says so and waits. An hour, or `--wait`, is the time for everything: for the line and for the turn at the browser. Then it ends with 75. Ctrl-C ends it here and there. `--wait 0` still gives the other computer five seconds to answer. A connection that breaks in the middle ends the command with 1 on the asking computer, and what had come is kept and named as not whole. On the computer with the browser the command is stopped, and killed when it has not ended within five seconds. Nothing is asked a second time by itself. A fault in one command ends that command with 1 and one sentence; `serve` goes on.
 - What a command says names no folder of the other computer: `written:` names the one here, and `scripts` says on which computer they lie.
-- `status` on the asking computer says whether the other one answers, and which profiles it may use.
+- `status` on the asking computer tells three things apart. Connected: the other computer answers, and these are the profiles it may use. Not connected now: it was, and since when; it may sleep. No connection recorded yet: what the computer with the browser needs in its settings.
 - Both computers need at least 0.2.0. When the two do not understand each other, the message, or the log of `serve`, says which side to update.
 - A file whose name is not a plain name is left out and named under `missing`.
 

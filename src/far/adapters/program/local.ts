@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { carried } from '../../../shared/domain/environment.ts';
 import type { Clock } from '../../../shared/ports/clock.ts';
 import type { Program, Running } from '../../ports/program.ts';
 
@@ -12,6 +13,7 @@ export type LocalOptions = {
   /** What starts the shipped program: an executable and what goes before the arguments of a command. */
   command: readonly [string, ...string[]];
   clock: Clock;
+  env: NodeJS.ProcessEnv;
   /** When a process started, as the queue knows it; null when it is gone or cannot be told. */
   startOf(pid: number): string | null;
 };
@@ -23,9 +25,23 @@ function sqlite(): typeof import('node:sqlite') {
   try { return process.getBuiltinModule('node:sqlite'); } finally { process.emitWarning = emitWarning; }
 }
 
-export function localProgram({ home, user, command: [executable, ...before], clock, startOf }: LocalOptions): Program {
+export function localProgram({ home, user, command: [executable, ...before], clock, env, startOf }: LocalOptions): Program {
   const local = join(home, 'data', 'local');
   const far = join(local, 'far');
+  const served = join(far, 'serve.json');
+  const heardFrom = join(local, 'heard.json');
+  const keep = (file: string, value: object) => {
+    mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 });
+    writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(value), { mode: 0o600 });
+    renameSync(`${file}.${process.pid}.tmp`, file);
+  };
+  /** Null for a file that is not there, or is half. */
+  const kept = <T>(file: string): T | null => {
+    try { return JSON.parse(readFileSync(file, 'utf8')) as T; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT' || e instanceof SyntaxError) return null;
+      throw e;
+    }
+  };
   const config = join(home, 'config', 'config.json');
   /** One file for each command that runs, named by its process id, with its start. */
   const started = join(local, 'started');
@@ -87,6 +103,19 @@ export function localProgram({ home, user, command: [executable, ...before], clo
         },
       };
     },
+    async note(connected) {
+      keep(served, { pid: process.pid, start: startOf(process.pid), connected });
+    },
+    async noted() {
+      const note = kept<{ pid: number; start: string; connected: string[] }>(served);
+      return note && startOf(note.pid) === note.start ? { connected: note.connected } : null;
+    },
+    async hear(name, at) {
+      keep(heardFrom, { name, at });
+    },
+    async lastHeard() {
+      return kept<{ name: string; at: number }>(heardFrom);
+    },
     async left() {
       if (!existsSync(started)) return [];
       return readdirSync(started).flatMap((name): Running[] => {
@@ -105,7 +134,7 @@ export function localProgram({ home, user, command: [executable, ...before], clo
       });
     },
     start(args, heard) {
-      const child = spawn(executable, [...before, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(executable, [...before, ...args], { stdio: ['pipe', 'pipe', 'pipe'], env: carried(env, process.platform === 'linux', ['CONCIERGE_HOME', 'CONCIERGE_BROWSERS']) });
       const start = child.pid ? startOf(child.pid) : null;
       const record = join(started, String(child.pid));
       if (start) {

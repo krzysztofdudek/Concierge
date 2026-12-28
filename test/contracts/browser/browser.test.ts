@@ -11,7 +11,7 @@ import { village } from '../../../sim/worlds/village.ts';
 import { chromiumBrowser } from '../../../src/browser/adapters/browser/chromium.ts';
 import type { Answered, Browser, Session, Tab } from '../../../src/browser/ports/browser.ts';
 import { systemClock } from '../../../src/shared/adapters/clock/system.ts';
-import { borrowedBrowsers, lives, looked, neverReady, scratch } from '../../driver/real.ts';
+import { borrowedBrowsers, carriedNames, got, lives, marked, looked, neverReady, scratch } from '../../driver/real.ts';
 
 type Side = { browser: Browser; origin: string; elsewhere: string; reachedElsewhere?: { path: string }[] };
 
@@ -307,7 +307,7 @@ contract('simulated', async () => {
   return { browser: simulatedBrowser(computer, 1), origin: village.origin, elsewhere: village.elsewhere };
 });
 
-const options = (home: string) => ({ home, browsers: borrowedBrowsers(), clock: systemClock(10), quietMs: 50 });
+const options = (home: string) => ({ home, browsers: borrowedBrowsers(), clock: systemClock(10), quietMs: 50, env: process.env });
 const profileIn = (home: string, name: string) => {
   const folder = join(home, 'data', 'local', 'profiles', name);
   mkdirSync(folder, { recursive: true });
@@ -352,11 +352,17 @@ test('real browser: with a window a page sees what it sees without one', { skip:
 test('real browser: a start is written down at once, so one that is cut can be found and ended', async (t) => {
   const home = scratch(t);
   const state = join(profileIn(home, 'cut'), 'concierge.json');
-  const browser = chromiumBrowser({ ...options(home), executable: neverReady(home) });
+  const file = neverReady(home);
+  const browser = chromiumBrowser({ ...options(home), executable: file, env: marked });
   const starting = browser.start('cut', false, () => {});
-  await looked(() => existsSync(state), 'the browser written down');
+  await looked(() => existsSync(state) && JSON.parse(readFileSync(state, 'utf8')).pid > 0, 'the browser written down');
   const { pid, ws } = JSON.parse(readFileSync(state, 'utf8')) as { pid: number; ws: null };
   assert.equal(ws, null);
+  await looked(() => existsSync(`${file}.env`), 'its environment');
+  assert.notEqual(Number(readFileSync(`${file}.parent`, 'utf8')), process.pid, 'it is nobody\'s child of ours');
+  // The shell that starts it says where it is, and how deep.
+  const ofTheShell = ['PWD', 'SHLVL', '_'];
+  assert.deepEqual(got(JSON.parse(readFileSync(`${file}.env`, 'utf8'))).filter((name) => !ofTheShell.includes(name)), carriedNames.toSorted());
   assert.equal(await browser.running('cut'), null);
   assert.equal(await browser.look('cut'), 'none');
   assert.equal(await browser.fetched(), true);
@@ -411,6 +417,19 @@ test('real browser: a Chromium that has no sandbox it may use says what allows o
   assert.deepEqual(starts.map((args) => args.split(' ').includes(keyring)), [true, true]);
 });
 
+test('real browser: a start that ends while a browser of the profile runs does not start Chromium again to ask why', async (t) => {
+  const home = scratch(t);
+  profileIn(home, 'p');
+  const exe = join(home, 'chromium');
+  // It leaves a process that holds the profile's lock, as a browser does that was there already.
+  writeFileSync(exe, `#!/bin/sh\necho >> "$0.runs"\n'${neverReady(home)}' "$1" >/dev/null 2>&1 &\necho $! > "$0.pid"\nln -s "made-up-$!" "\${1#*=}/SingletonLock"\necho "error while loading shared libraries: libnone.so.1: none" >&2\nexit 127\n`);
+  chmodSync(exe, 0o700);
+  const notes: string[] = [];
+  assert.equal(await chromiumBrowser({ ...options(home), executable: exe }).start('p', false, (line) => notes.push(line)), false);
+  process.kill(Number(readFileSync(`${exe}.pid`, 'utf8')));
+  assert.deepEqual([notes, readFileSync(`${exe}.runs`, 'utf8')], [[], '\n']);
+});
+
 test('real browser: ending a profile leaves the process of a profile with a longer name alone', async (t) => {
   const home = scratch(t);
   profileIn(home, 'a');
@@ -418,7 +437,8 @@ test('real browser: ending a profile leaves the process of a profile with a long
   const file = neverReady(home);
   const other = chromiumBrowser({ ...options(home), executable: file });
   const starting = other.start('a-b', false, () => {});
-  await looked(() => existsSync(join(longer, 'concierge.json')), 'the other written down');
+  const written = join(longer, 'concierge.json');
+  await looked(() => existsSync(written) && JSON.parse(readFileSync(written, 'utf8')).pid > 0, 'the other written down');
   const { pid } = JSON.parse(readFileSync(join(longer, 'concierge.json'), 'utf8')) as { pid: number };
   writeFileSync(join(home, 'data', 'local', 'profiles', 'a', 'concierge.json'), JSON.stringify({ pid, window: false, ws: 'ws://127.0.0.1:9/none' }));
   assert.equal(await other.look('a'), 'none');

@@ -265,3 +265,44 @@ test('in sixty made-up days of two computers what must always hold holds', async
     });
   }
 });
+
+test('status on the computer with the browser says whether serve runs and which computers are connected', async () => {
+  const two = await openTwo(village);
+  const { computer } = two.laptop;
+  computer.config = { computers: { ...(computer.config as { computers: object }).computers, den: { ssh: 'den', profiles: ['garden'] } } };
+  for (const profile of computer.profiles.values()) profile.unsigned = false;
+  const status = async () => {
+    const asked = await two.laptop.start('status');
+    await asked.done;
+    return asked;
+  };
+  const without = await status();
+  assert.equal(without.code, 1, without.out);
+  assert.match(without.out, /is broken: "concierge serve" does not run, so attic, den cannot use this browser; start it with "concierge serve"/);
+  const serving = await two.serve();
+  await two.later(1000);
+  const connected = await status();
+  assert.equal(connected.code, 0, connected.out);
+  assert.match(connected.out, /; "concierge serve" runs: attic connected, den not connected\n$/);
+  two.net.cut();
+  await two.later(100);
+  assert.match((await status()).out, /attic not connected, den not connected/);
+  await two.laptop.move({ kill: two.laptop.commands.findIndex((one) => one.pid === serving.pid) });
+  assert.equal((await status()).code, 1);
+});
+
+test('status on the asking computer tells a computer with no connection recorded from one that is not connected now', async () => {
+  const two = await openTwo(village);
+  const never = await two.run('status');
+  assert.equal(never.code, 3, never.out);
+  assert.match(never.out, /no connection to a computer with a browser is recorded here yet.*"computers": \{ "attic": \{ "ssh": .*"profiles": .*"concierge serve"/);
+  await two.serve();
+  await two.later(1000);
+  await two.move({ lid: 'shut' });
+  for (let i = 0; i < 4; i++) await two.later(10_000);
+  const asleep = await two.run('status');
+  assert.equal(asleep.code, 3, asleep.out);
+  assert.match(asleep.out, /laptop was connected and is not now, since \d\d:\d\d:\d\d \(it may sleep\)/);
+  await two.later(26 * 3_600_000);
+  assert.match((await two.run('status')).out, /since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(it may sleep\)/);
+});

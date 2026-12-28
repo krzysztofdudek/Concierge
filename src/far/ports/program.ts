@@ -24,6 +24,13 @@ export type Program = {
   /** Removes what an earlier `serve` left. */
   clean(): Promise<void>;
   scratch(): Promise<Scratch>;
+  /** Writes down, for `serve`, which computers are connected now. */
+  note(connected: readonly string[]): Promise<void>;
+  /** What the `serve` that runs here wrote down; null when none runs. */
+  noted(): Promise<{ connected: string[] } | null>;
+  /** Writes down when the computer with the browser was last heard here. It stays. */
+  hear(name: string, at: number): Promise<void>;
+  lastHeard(): Promise<{ name: string; at: number } | null>;
   /** The commands that were started here and still run. Only after `claim`, so none is another `serve`'s. */
   left(): Promise<Running[]>;
   start(args: string[], heard: (to: 'out' | 'err', line: string) => void): Running;

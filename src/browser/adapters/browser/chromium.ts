@@ -1,7 +1,7 @@
 // The browser is its own process, outliving the command that started it; commands attach to it and only ever
 // disconnect. What is needed to attach again is in `concierge.json` in its profile.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { lookup } from 'node:dns/promises';
 import { get } from 'node:http';
 import { createRequire } from 'node:module';
@@ -9,12 +9,19 @@ import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Browser as Chromium, BrowserContext, CDPSession, Frame, Page, Request, Response } from 'playwright-core';
 import type { Clock } from '../../../shared/ports/clock.ts';
-import { namesFolder, type BrowserState, type Owner } from '../../domain/profile.ts';
+import { carried } from '../../../shared/domain/environment.ts';
+import { startOf } from '../queue/disk.ts';
+import { isZombie, namesFolder, type BrowserState, type Owner } from '../../domain/profile.ts';
 import type { Answered, Browser, Heard, Session, Tab } from '../../ports/browser.ts';
 
 const alive = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch (e) {
+  try { process.kill(pid, 0); } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'EPERM'; // not ours to signal, yet there
+  }
+  // Where no init reaps, one that ended stays in the list of processes.
+  if (process.platform !== 'linux') return true;
+  try { return !isZombie(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch {
+    return false; // it went meanwhile
   }
 };
 
@@ -55,16 +62,53 @@ function found(folder: string): BrowserState | null {
   return null;
 }
 
-/** How a Chromium ends that could not begin: the loader says 127, a fatal check of its own traps or aborts. */
-const endedAtOnce = (code: number | null, signal: string | null) => code === 127 || signal === 'SIGTRAP' || signal === 'SIGABRT';
+// An agent program ends what it saw below its own processes while a command ran. So this shell, in a session of its own,
+// starts Chromium and ends at once: Chromium is then nobody's child that leads back here.
+const DETACHED = '"$0" "$@" </dev/null >/dev/null 2>&1 & echo $!';
+
+/** The process id, or 0 when it could not be started. */
+function startDetached(executable: string, args: string[], env: Record<string, string>): Promise<number> {
+  const shell = spawn('/bin/sh', ['-c', DETACHED, executable, ...args], { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env });
+  let said = '';
+  shell.stdout.on('data', (part) => { said += part; });
+  return new Promise((done) => {
+    shell.on('error', () => done(0));
+    shell.on('close', () => done(Number(said.trim()) || 0));
+  });
+}
+
+/** Whether a process that is no child of ours has ended. Its number may be another's by now, which its start tells. */
+function watch(pid: number, clock: Clock): () => boolean {
+  let start: string | null = null;
+  // No number is given out twice within seconds, and on a Mac each question starts a program.
+  let due = clock.now() + 5000;
+  return () => {
+    if (!pid || !alive(pid)) return true;
+    if (clock.now() < due) return false;
+    due = clock.now() + 5000;
+    const now = startOf(pid);
+    start ??= now;
+    return now !== null && now !== start;
+  };
+}
+
+/** Whether a running Chromium has the folder, by the lock it keeps there, which names the computer and the process. */
+function held(folder: string): boolean {
+  let lock: string;
+  try { lock = readlinkSync(join(folder, 'SingletonLock')); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw e;
+  }
+  return alive(Number(lock.slice(lock.lastIndexOf('-') + 1)));
+}
 
 // No keyring of the computer is asked: on a Mac that would open a window of the system.
 const KEYRING = process.platform === 'darwin' ? '--use-mock-keychain' : '--password-store=basic';
 
 // Why it could not begin stands only in what it prints, so it is started once more, without a window, to hear that.
-function whyNot(executable: string, folder: string): string | null {
+function whyNot(executable: string, folder: string, env: Record<string, string>): string | null {
   let said = '';
-  try { execFileSync(executable, [`--user-data-dir=${folder}`, KEYRING, '--headless', '--dump-dom', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 10_000 }); } catch (e) {
+  try { execFileSync(executable, [`--user-data-dir=${folder}`, KEYRING, '--headless', '--dump-dom', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 10_000, env }); } catch (e) {
     said = String((e as { stderr?: unknown }).stderr); // any failure is fine: this only looks for a reason to name
   }
   const library = /error while loading shared libraries: ([^:\s]+)/.exec(said)?.[1];
@@ -117,6 +161,8 @@ export type ChromiumOptions = {
   /** Where Concierge's own Chromium lies. */
   browsers: string;
   clock: Clock;
+  /** The environment of the command, of which Chromium gets only what it needs. */
+  env: NodeJS.ProcessEnv;
   /** How long nothing must be asked for before a page counts as loaded. */
   quietMs?: number;
   /** How long a click waits for something that shows its words. */
@@ -125,7 +171,8 @@ export type ChromiumOptions = {
   executable?: string;
 };
 
-export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs = 20_000, executable }: ChromiumOptions): Browser {
+export function chromiumBrowser({ home, browsers, clock, env: given, quietMs = 500, clickMs = 20_000, executable }: ChromiumOptions): Browser {
+  const environment = carried(given, process.platform === 'linux');
   const folderOf = (profile: string) => join(home, 'data', 'local', 'profiles', profile);
   const stateOf = (profile: string) => join(folderOf(profile), 'concierge.json');
   const tabsOf = (profile: string) => join(folderOf(profile), 'tabs');
@@ -163,6 +210,8 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
     const folder = folderOf(profile);
     const state = readState(profile);
     if (!state) return false;
+    // A start of it that still waits must not take this for Chromium failing by itself.
+    writeJson(stateOf(profile), { ...state, ending: true } satisfies BrowserState);
     if (browser) {
       try { await (await browser.newBrowserCDPSession()).send('Browser.close'); } catch { /* it went while answering */ }
     } else if (isOurs(state.pid, folder)) process.kill(state.pid, 'SIGTERM');
@@ -174,7 +223,8 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
 
   async function attach(state: BrowserState & { ws: string }) {
     const chromium = await playwright();
-    try { return await chromium.connectOverCDP(state.ws, { timeout: 10_000 }); } catch {
+    // Without a name from us Playwright makes one, and on a Mac starts a program for that in every command.
+    try { return await chromium.connectOverCDP(state.ws, { timeout: 10_000, headers: { 'User-Agent': 'concierge' } }); } catch {
       return null; // nothing answers there: the caller asks whether the process is still ours
     }
   }
@@ -233,24 +283,27 @@ export function chromiumBrowser({ home, browsers, clock, quietMs = 500, clickMs 
         ...(window && process.platform !== 'darwin' ? ['--keep-alive-for-test'] : []),
       ];
       // On Linux dates and numbers follow this and not the argument.
-      const env = language && process.platform === 'linux' ? { env: { ...process.env, LANGUAGE: language } } : {};
-      const child = spawn(exe, args, { detached: true, stdio: 'ignore', ...env });
-      const write = (ws: string | null) => writeJson(stateOf(profile), { pid: child.pid ?? 0, window, ws } satisfies BrowserState);
-      if (child.pid) write(null);
-      let ended = false;
-      let atOnce = false;
-      child.on('exit', (code, signal) => { ended = true; atOnce = endedAtOnce(code, signal); });
-      child.on('error', () => { ended = true; });
-      child.unref();
+      const env = language && process.platform === 'linux' ? { ...environment, LANGUAGE: language } : environment;
+      const write = (pid: number, ws: string | null) => writeJson(stateOf(profile), { pid, window, ws } satisfies BrowserState);
+      // Without a number yet: a command that is killed here leaves a browser that is found by its command line.
+      write(0, null);
+      const pid = await startDetached(exe, args, env);
+      write(pid, null);
+      const gone = watch(pid, clock);
       let address = '';
+      let ended = false;
       await clock.wait(() => {
+        ended = gone();
         address = addressIn(folder) ?? '';
         return address !== '' || ended;
       }, clock.now() + 30_000);
-      if (address) { write(address); rmSync(failureFile, { force: true }); return true; }
-      if (!ended) child.kill('SIGKILL');
+      if (address) { write(pid, address); rmSync(failureFile, { force: true }); return true; }
+      const written = readJson<BrowserState>(stateOf(profile));
+      const cut = written?.pid !== pid || written.ending === true;
+      if (!ended && isOurs(pid, folder)) process.kill(pid, 'SIGKILL');
       rmSync(stateOf(profile), { force: true });
-      const why = atOnce ? whyNot(exe, folder) : null;
+      // One that is there after all ended no start for want of anything.
+      const why = ended && !cut && !held(folder) ? whyNot(exe, folder, environment) : null;
       if (why) { note(why); writeJson(failureFile, { why }); } else rmSync(failureFile, { force: true });
       return false;
     },

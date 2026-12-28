@@ -10,10 +10,19 @@ export function scratch(t: { after(end: () => unknown): void }): string {
   return folder;
 }
 
-/** Stands for Chromium where only its process matters: it never gets ready. */
+/** What a session of an agent program may leave in the environment, beside what a program needs. */
+export const marked = { HOME: '/made-up/home', PATH: '/usr/bin:/bin', LC_ALL: 'C', LC_AGENT_MARK: 'mark', https_proxy: 'http://proxy.invalid:1', SSH_AUTH_SOCK: '/made-up/agent.sock', DISPLAY: ':9', XDG_RUNTIME_DIR: '/made-up/run', CONCIERGE_HOME: '/made-up/concierge', CONCIERGE_BROWSERS: '/made-up/browsers', AGENT_SESSION_ID: 'mark', API_TOKEN: 'mark' };
+
+/** The names a started process got, without the one that a Mac adds by itself. */
+export const got = (env: Record<string, string>): string[] => Object.keys(env).filter((name) => name !== '__CF_USER_TEXT_ENCODING').sort();
+
+/** What every program started for the person gets of `marked`. */
+export const carriedNames = ['HOME', 'LC_ALL', 'PATH', 'https_proxy', ...process.platform === 'linux' ? ['DISPLAY', 'XDG_RUNTIME_DIR'] : []];
+
+/** Stands for Chromium where only its process matters: it never gets ready, and writes down the environment it got. */
 export function neverReady(folder: string): string {
-  const file = join(folder, 'chromium.mjs');
-  writeFileSync(file, `#!${process.execPath}\nsetInterval(() => {}, 1000);\n`);
+  const file = join(folder, 'chromium.cjs');
+  writeFileSync(file, `#!${process.execPath}\nrequire('node:fs').writeFileSync(__filename + '.parent', String(process.ppid));\nrequire('node:fs').writeFileSync(__filename + '.env', JSON.stringify(process.env));\nsetTimeout(() => process.exit(), 60_000);\n`);
   chmodSync(file, 0o700);
   return file;
 }

@@ -29,7 +29,8 @@ const HELP = `concierge: a signed-in browser for pages that have no API
   turns [<profile>]                who has the browser and who waits
   close [<profile>] | --all        end the browser of a profile, or of all profiles
   forget <profile> [--yes]         delete a profile with all its sign-ins; without --yes it only says so
-  status                           whether Concierge works; asks no page and changes nothing
+  status                           whether Concierge works, and how it stands with the other computers; asks no
+                                   page and changes nothing
   serve                            serve the computers that config.json names; runs until it is stopped
   listen                           what "serve" starts over ssh on such a computer; not for people
 
@@ -45,6 +46,8 @@ and scripts go to the computer with the browser, and the results are written her
 "concierge serve" runs, and config.json names who may ask, and for which profiles:
   { "computers": { "attic": { "ssh": "attic", "profiles": ["garden"] } } }
 "ssh" is the word typed after ssh; "command" says where concierge lies there, when it is not in the usual places.
+There "status" says whether "serve" runs and which computers are connected. On the other computer it says whether
+this one is connected, since when it is not, or what this one needs in its settings while no connection is recorded.
 From there it only reads: no --reads, a script by its name alone, no address of the computer with the browser or of a
 private network. These limits stop mistakes; they are no wall against somebody who means harm.
 

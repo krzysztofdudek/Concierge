@@ -3,12 +3,13 @@ import { asItIs, safe, safeText, type Safe } from '../../shared/domain/secrets.t
 import { folderLabel, isPlainName } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
+import type { Program } from '../ports/program.ts';
 import type { Parts } from '../domain/parts.ts';
 import { COMPUTER, FOLDER } from '../domain/talk.ts';
 import type { Line, Wire } from '../ports/wire.ts';
 import { heard, type Heard } from './heard.ts';
 
-export type Sending = { clock: Clock; wire: Wire; results: Results; say(line: Safe): void; print(line: Safe): void; lines: Set<Line>; stopping?: boolean };
+export type Sending = { clock: Clock; wire: Wire; program: Program; results: Results; say(line: Safe): void; print(line: Safe): void; lines: Set<Line>; stopping?: boolean };
 
 export type Sent = Parts & { wait?: number; out?: string; byArea?: boolean };
 
@@ -133,11 +134,28 @@ export async function send(at: Sending, { wait = WAIT, out, byArea, ...parts }: 
   }
 }
 
-/** What `status` says on the asking computer. It waits for nothing. */
+/** The time of day, with the day before it when that was not today. */
+function when(at: number, now: number): string {
+  const [then, today] = [new Date(at), new Date(now)];
+  const time = then.toTimeString().slice(0, 8);
+  if (then.toDateString() === today.toDateString()) return time;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${then.getFullYear()}-${two(then.getMonth() + 1)}-${two(then.getDate())} ${time}`;
+}
+
+/** What `status` says while the computer with the browser is not here: whether it ever was, and if not, what that one needs. */
+async function notConnected({ program, clock }: Sending): Promise<Safe> {
+  const last = await program.lastHeard();
+  if (last) return safe`waits for you: ${safeText(last.name)} was connected and is not now, since ${when(last.at, clock.now())} (it may sleep). If it is awake, see that "concierge serve" runs there`;
+  const name = safeText(program.name);
+  return safe`waits for you: no connection to a computer with a browser is recorded here yet. On the computer with the browser, config.json names this one, "computers": { "${name}": { "ssh": "<the word typed after ssh to get here>", "profiles": ["<profile>"] } }, and "concierge serve" runs there`;
+}
+
+/** What `status` says on the asking computer. */
 export async function reachable(at: Sending, version: string): Promise<Outcome> {
   const no = (why: Safe, ends: Kind): Outcome => ({ out: [safe`concierge ${version} ${why}`], err: [], ends });
   const line = await at.wire.call();
-  if (!line) return no(safe`waits for you: the computer with the browser is not connected. Start "concierge serve" there`, 'signed-out');
+  if (!line) return no(await notConnected(at), 'signed-out');
   at.lines.add(line);
   const got = heard(line);
   let name = '';
@@ -158,5 +176,5 @@ export async function reachable(at: Sending, version: string): Promise<Outcome> 
     }
   }
   line.close();
-  return no(safe`waits for you: the computer with the browser does not answer`, 'signed-out');
+  return no(await notConnected(at), 'signed-out');
 }

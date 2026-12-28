@@ -16,6 +16,7 @@ import type { Line, Wire } from './far/ports/wire.ts';
 import { listen } from './far/use-cases/listen.ts';
 import { reachable, send, type Sent } from './far/use-cases/send.ts';
 import { serve } from './far/use-cases/serve.ts';
+import { served } from './far/use-cases/status.ts';
 import { ask, type Asking } from './pages/use-cases/ask.ts';
 import { check } from './pages/use-cases/check.ts';
 import { look, type Look } from './pages/use-cases/look.ts';
@@ -60,7 +61,7 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false
     ask: (given: string | null, page: string, address: string, options: Asking) => named(given, (name) => ask(command, name, page, address, options)),
     requests: (given: string | null, address: string, options: Requests) => named(given, (name) => requests(command, name, address, options)),
     run: (name: string | null, script: string, options: Run) => run(command, name, script, options),
-    status: () => status(command),
+    status: async () => served(ports.program, await status(command), VERSION),
     forget: (name: string, options: Forget) => forget(command, name, options),
     scripts: (given: string | null) => listScripts(command, given),
     turns: (given: string | null) => named(given, (name) => turns(command, name)),

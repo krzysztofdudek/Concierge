@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { connect, createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { carried } from '../../../shared/domain/environment.ts';
 import { fault } from '../../../shared/domain/fault.ts';
 import { lineReader } from '../../domain/lines.ts';
 import type { Line, Over, Wire } from '../../ports/wire.ts';
@@ -48,15 +49,15 @@ const socketLine = (socket: Socket): Line => lineOver(socket, socket, () => sock
   socket.on('close', () => end({ why: 'the connection ended', code: null }));
 });
 
-export type SshOptions = { home: string; ssh?: string; input?: Readable; output?: Writable };
+export type SshOptions = { home: string; env: NodeJS.ProcessEnv; ssh?: string; input?: Readable; output?: Writable };
 
-export function sshWire({ home, ssh = 'ssh', input = process.stdin, output = process.stdout }: SshOptions): Wire {
+export function sshWire({ home, env, ssh = 'ssh', input = process.stdin, output = process.stdout }: SshOptions): Wire {
   const local = join(home, 'data', 'local');
   const socket = join(local, 'listen.sock');
 
   return {
     reach({ ssh: host, command }) {
-      const child = spawn(ssh, ['-T', ...OPTIONS.flatMap((option) => ['-o', option]), '--', host, command === null ? USUAL : `${command} listen`], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(ssh, ['-T', ...OPTIONS.flatMap((option) => ['-o', option]), '--', host, command === null ? USUAL : `${command} listen`], { stdio: ['pipe', 'pipe', 'pipe'], env: carried(env, process.platform === 'linux', ['SSH_AUTH_SOCK']) });
       let complaint = '';
       child.stderr.setEncoding('utf8').on('data', (text: string) => { complaint = (complaint + text).slice(-2000); });
       return lineOver(child.stdout, child.stdin, () => void child.kill(), (end) => {

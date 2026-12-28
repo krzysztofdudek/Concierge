@@ -23,6 +23,13 @@ export async function listen(at: Listening): Promise<Outcome> {
   serve.send({ t: 'ready', wire: WIRE, name: at.program.name });
   let beat = at.clock.now() + BEAT;
   let last = at.clock.now();
+  let written = -Infinity;
+  /** For `status`, once no line is left. */
+  const remember = async (atLeast: number) => {
+    if (peer?.wire !== WIRE || last - written < atLeast) return;
+    written = last;
+    await at.program.hear(peer.name, last);
+  };
 
   const end = (asker: Asker, message: object) => {
     asker.line.send({ t: 'end', ...message });
@@ -69,6 +76,7 @@ export async function listen(at: Listening): Promise<Outcome> {
       } else if (message.t === 'end') end(asker, message);
       else asker.line.send(message);
     }
+    await remember(BEAT);
     for (const asker of [...askers.values()]) {
       for (const message of asker.got.came.splice(0)) {
         if (message.t !== 'ask' || asker.asked || !asker.greeted) continue;
@@ -87,6 +95,7 @@ export async function listen(at: Listening): Promise<Outcome> {
     await at.clock.wait(news, beat);
   }
 
+  await remember(0);
   // One that has not asked yet may ask the next `listen`.
   for (const asker of askers.values()) {
     if (asker.asked) asker.line.send({ t: 'end', code: 1, broken: true });

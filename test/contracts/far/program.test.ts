@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { makePace } from '../../../sim/pace.ts';
@@ -9,9 +9,9 @@ import { village } from '../../../sim/worlds/village.ts';
 import { localProgram } from '../../../src/far/adapters/program/local.ts';
 import type { Program } from '../../../src/far/ports/program.ts';
 import { systemClock } from '../../../src/shared/adapters/clock/system.ts';
-import { lives, scratch } from '../../driver/real.ts';
+import { carriedNames, got, lives, marked, scratch } from '../../driver/real.ts';
 
-type Side = { program: Program; other: Program; write(config: string): void; exists(path: string): boolean };
+type Side = { program: Program; other: Program; write(config: string): void; exists(path: string): boolean; environment?(): Record<string, string>; servingDies(): void };
 
 function contract(side: string, make: (t: TestContext) => Side) {
   test(`${side} program: the settings are read as they are now, and a broken file is told`, async (t) => {
@@ -35,8 +35,23 @@ function contract(side: string, make: (t: TestContext) => Side) {
     await program.clean();
     assert.equal(exists(second.path), false);
   });
+  test(`${side} program: the note of serve holds while it lives, and what was last heard stays`, async (t) => {
+    const { program, other, servingDies } = make(t);
+    assert.equal(await other.noted(), null);
+    assert.equal(await other.lastHeard(), null);
+    await program.note(['attic']);
+    assert.deepEqual(await other.noted(), { connected: ['attic'] });
+    await program.note([]);
+    assert.deepEqual(await other.noted(), { connected: [] });
+    servingDies();
+    assert.equal(await other.noted(), null);
+    await other.hear('laptop', 5);
+    await other.hear('laptop', 7);
+    await other.clean();
+    assert.deepEqual(await other.lastHeard(), { name: 'laptop', at: 7 });
+  });
   test(`${side} program: a command is started with its words, is heard line by line, leaves its files, and is ended by the next serve`, async (t) => {
-    const { program, other } = make(t);
+    const { program, other, environment } = make(t);
     const folder = await program.scratch();
     const heard: string[] = [];
     const waits = Promise.withResolvers<void>();
@@ -54,6 +69,7 @@ function contract(side: string, make: (t: TestContext) => Side) {
     left!.kill();
     assert.equal(await running.done, 143);
     await left!.done;
+    if (environment) assert.deepEqual(got(environment()), [...carriedNames, 'CONCIERGE_BROWSERS', 'CONCIERGE_HOME'].sort());
     assert.deepEqual(await other.left(), []);
     assert.deepEqual(heard.filter((line) => line.startsWith('out')), ['out two words,--flag=$(x)', 'out waits']);
     assert.ok(heard.includes('err stopping'));
@@ -78,6 +94,7 @@ contract('simulated', () => {
       }
     },
     exists: (path) => computer.results.has(path),
+    servingDies: () => computer.kill(1),
   };
 });
 
@@ -85,6 +102,7 @@ contract('simulated', () => {
 const STAND_IN = `import { writeFileSync } from 'node:fs';
 const [out, ...words] = process.argv.slice(2);
 writeFileSync(out + '/made.txt', 'made\\n');
+writeFileSync(process.argv[1] + '.env', JSON.stringify(process.env));
 process.on('SIGTERM', () => process.stderr.write('stopping\\n'));
 process.stdout.write(words.join(',') + '\\nwaits\\n');
 process.stdin.resume();
@@ -97,7 +115,7 @@ contract('real', (t) => {
   writeFileSync(stand, STAND_IN);
   // The real moment of a start is the queue's contract; here only that a process is the same one, without starting `ps`.
   const startOf = (pid: number) => (lives(pid) ? 'then' : null);
-  const make = () => localProgram({ home, user: home, command: [process.execPath, stand], clock: systemClock(10), startOf });
+  const make = () => localProgram({ home, user: home, env: marked, command: [process.execPath, stand], clock: systemClock(10), startOf });
   return {
     program: make(),
     other: make(),
@@ -106,5 +124,10 @@ contract('real', (t) => {
       writeFileSync(join(home, 'config', 'config.json'), config);
     },
     exists: existsSync,
+    servingDies() {
+      const file = join(home, 'data', 'local', 'far', 'serve.json');
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, pid: 2 ** 30 }));
+    },
+    environment: () => JSON.parse(readFileSync(`${stand}.env`, 'utf8')) as Record<string, string>,
   };
 });

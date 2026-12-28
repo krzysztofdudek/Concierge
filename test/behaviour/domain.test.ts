@@ -6,6 +6,8 @@ import { namesFolder } from '../../src/browser/domain/profile.ts';
 import { parseAbout } from '../../src/scripts/domain/about.ts';
 import { safeHtml, safeText, safeUrl } from '../../src/shared/domain/secrets.ts';
 import { isSignInUrl } from '../../src/shared/domain/signin.ts';
+import { isZombie } from '../../src/browser/domain/profile.ts';
+import { carried } from '../../src/shared/domain/environment.ts';
 
 test('tells a sign-in page from another', () => {
   for (const url of ['https://a.example/login', 'https://a.example/users/sign_in?next=1', 'https://a.example/adfs/ls', 'https://accounts.google.com/v3/x', 'https://a.example/oauth2/v2.0/authorize?x=1', 'https://a.example/login.php']) {
@@ -66,4 +68,19 @@ test('a process is known by its whole profile folder', () => {
 test('a script is described by its About.md', () => {
   assert.deepEqual(parseAbout('# Title\n\n**Does:** saves quotes.\n\n**Page:** https://a.example/s, a site.\n'), { does: 'saves quotes.', page: 'https://a.example/s, a site.' });
   assert.deepEqual(parseAbout('# Title\nReads https://a.example/s daily.\n'), { does: 'Reads https://a.example/s daily.', page: 'https://a.example/s' });
+});
+
+test('what Concierge starts gets the names it needs, those of a desktop on Linux only, and no other', () => {
+  const env = { HOME: 'h', LC_TIME: 'C', NO_PROXY: 'x', DISPLAY: ':0', XDG_DATA_HOME: 'd', AGENT_SESSION_ID: 'mark', LC_AGENT_MARK: 'mark', LANGUAGE: 'pl', SSH_AUTH_SOCK: 's', USER: undefined };
+  assert.deepEqual(Object.keys(carried(env, false)), ['HOME', 'LC_TIME', 'NO_PROXY']);
+  assert.deepEqual(Object.keys(carried(env, true)), ['HOME', 'LC_TIME', 'NO_PROXY', 'DISPLAY', 'XDG_DATA_HOME']);
+  assert.deepEqual(Object.keys(carried(env, false, ['SSH_AUTH_SOCK'])), ['HOME', 'LC_TIME', 'NO_PROXY', 'SSH_AUTH_SOCK']);
+  const desktop = { XMODIFIERS: 'x', GTK_IM_MODULE: 'g', QT_IM_MODULE: 'q', PULSE_SERVER: 'p', FONTCONFIG_PATH: 'f', LD_LIBRARY_PATH: 'l' };
+  assert.deepEqual(Object.keys(carried(desktop, true)), Object.keys(desktop));
+  assert.deepEqual(Object.keys(carried(desktop, false)), []);
+});
+
+test('a process that ended and that nobody reaps does not count as running', () => {
+  assert.equal(isZombie('42 (a (odd) name) Z 1 42'), true);
+  assert.equal(isZombie('42 (chrome) S 1 42'), false);
 });

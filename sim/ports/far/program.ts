@@ -16,6 +16,7 @@ export const simulatedProgram = (computer: Computer, pid: number): Program => ({
   },
   async clean() {
     await computer.gate(pid);
+    computer.note = null;
     for (const path of computer.results.keys()) if (path.startsWith(`${computer.home}/.oma/concierge/data/local/far/`)) computer.results.delete(path);
   },
   async scratch() {
@@ -34,6 +35,22 @@ export const simulatedProgram = (computer: Computer, pid: number): Program => ({
         computer.touch();
       },
     };
+  },
+  async note(connected) {
+    await computer.gate(pid);
+    computer.note = { pid, connected: [...connected] };
+  },
+  async noted() {
+    await computer.gate(pid);
+    return computer.note && !computer.dead.has(computer.note.pid) ? { connected: [...computer.note.connected] } : null;
+  },
+  async hear(name, at) {
+    await computer.gate(pid);
+    computer.heard = { name, at };
+  },
+  async lastHeard() {
+    await computer.gate(pid);
+    return computer.heard;
   },
   start(args, heard) {
     if (!computer.spawn) throw new Error('nothing starts commands on this computer');

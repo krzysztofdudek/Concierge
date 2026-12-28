@@ -11,8 +11,11 @@ export function languageOf(config: unknown): string | null {
   return typeof language === 'string' && language ? language : null;
 }
 
-/** `concierge.json` in a profile: the browser that was started for it. No address yet means its start was cut. */
-export type BrowserState = { pid: number; window: boolean; ws: string | null };
+/** `concierge.json` in a profile: the browser that was started for it. No address yet means its start was cut; no process yet, that it is being started. */
+export type BrowserState = { pid: number; window: boolean; ws: string | null; ending?: boolean };
+
+/** Of the text of `/proc/<pid>/stat` on Linux: ended, and only waiting for somebody to take note of it. */
+export const isZombie = (stat: string): boolean => stat.slice(stat.lastIndexOf(') ') + 2).startsWith('Z');
 
 /** The command a tab belongs to: its process, told apart from a later one of the same number. */
 export type Owner = { pid: number; start?: string | null };

@@ -22,12 +22,12 @@ function ports(): Ports {
     results: diskResults(home, clock),
     profiles: diskProfiles(home),
     queue: diskQueue(home, clock),
-    browser: chromiumBrowser({ home, browsers, clock }),
+    browser: chromiumBrowser({ home, browsers, clock, env: process.env }),
     library: diskLibrary(home),
     areas: diskAreas(homedir()),
     folder: process.cwd(),
-    wire: sshWire({ home }),
-    program: localProgram({ home, user: homedir(), command: [process.execPath, process.argv[1]!], clock, startOf }),
+    wire: sshWire({ home, env: process.env }),
+    program: localProgram({ home, user: homedir(), command: [process.execPath, process.argv[1]!], clock, env: process.env, startOf }),
   };
 }
 
