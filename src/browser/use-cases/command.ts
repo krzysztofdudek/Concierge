@@ -1,4 +1,4 @@
-import { refuse, isRefusal, type Refusal } from '../../shared/domain/refusal.ts';
+import { refuse, told, isRefusal, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, type Safe } from '../../shared/domain/secrets.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import { windowNote } from '../domain/answer.ts';
@@ -17,6 +17,10 @@ export type Command = {
   tabs: Set<Tab>; turns: Set<Turn>;
   /** Set once the profile of the command is known to be a quiet one. */
   quiet?: boolean;
+  /** The profile of a quiet command, whose failures are kept. */
+  profile?: string;
+  /** The sentence of what was thrown, once its reason is kept. */
+  thrown?: Safe;
   /** Set once the command is told to stop from outside. */
   stopping?: boolean;
   /** Set when another computer asked for the command. */
@@ -44,6 +48,7 @@ export async function known(command: Command, name: string): Promise<Refusal | n
   if (bad) return bad;
   if (!(await command.profiles.has(name))) return noProfile(name);
   command.quiet ||= await command.profiles.quiet(name);
+  if (command.quiet) command.profile = name;
   const warning = await command.profiles.mend(name);
   if (warning) command.say(safe`${warning}`);
   return null;
@@ -70,7 +75,7 @@ export async function ensureBrowser(command: Command, name: string, window: bool
   for (;;) {
     const session = await browser.running(name);
     if (!session) break;
-    if ('silent' in session) return refuse('failed', safe`the browser of "${name}" (process ${session.silent}) does not answer; "concierge close ${name}" ends it`);
+    if ('silent' in session) return told('failed', safe`the browser of "${name}" (process ${session.silent}) does not answer; "concierge close ${name}" ends it`);
     const needsWindow = window && !session.window;
     const windowWasClosed = session.window && !window && !session.tabCount();
     if (!needsWindow && !windowWasClosed) return { session, tidy: () => closeAbandoned(command, session) };
@@ -81,9 +86,13 @@ export async function ensureBrowser(command: Command, name: string, window: bool
     break;
   }
   const language = (await command.profiles.language()) ?? undefined;
-  const started = await browser.start(name, window, (line) => say(safe`${line}`), language);
+  const notes: string[] = [];
+  const started = await browser.start(name, window, (line) => { notes.push(line); say(safe`${line}`); }, language);
   const session = started ? await browser.running(name) : null;
-  if (!session || 'silent' in session) return refuse('failed', safe`Chromium did not start for "${name}"${window ? ' (is there a screen?)' : ''}`);
+  if (!session || 'silent' in session) {
+    const what = safe`Chromium did not start for "${name}"${window ? ' (is there a screen?)' : ''}`;
+    return { ...refuse('failed', command.quiet && notes.length ? safe`${what}: ${notes.join('; ')}` : what), hushed: what };
+  }
   return { session, tidy: async () => { await session.closeRestored(); await closeAbandoned(command, session); } };
 }
 

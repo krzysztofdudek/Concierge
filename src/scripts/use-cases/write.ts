@@ -1,4 +1,5 @@
 // A change of a page in two steps: a plan that only reads, and, after the person's yes to exactly its words, the change.
+import { quietly, thrownBy } from '../../browser/use-cases/why.ts';
 import { profileOfFolder } from '../../browser/use-cases/area.ts';
 import type { Areas } from '../../browser/ports/areas.ts';
 import { known, withTab, type Beside, type Command } from '../../browser/use-cases/command.ts';
@@ -8,8 +9,8 @@ import type { Tab } from '../../browser/ports/browser.ts';
 import { MOST } from '../../browser/domain/pace.ts';
 import { fault } from '../../shared/domain/fault.ts';
 import { folderLabel } from '../../shared/domain/names.ts';
-import { failed, firstLine, hush, isRefusal, refuse, told, UNSAID, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
-import { asItIs, safe, safeJson, safeText, type Safe } from '../../shared/domain/secrets.ts';
+import { failed, isRefusal, refuse, told, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { asItIs, safe, safeJson, type Safe } from '../../shared/domain/secrets.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
 import type { Library, Writer } from '../ports/library.ts';
 import type { Memory } from '../ports/memory.ts';
@@ -42,12 +43,12 @@ async function makePlan(command: Writes, writer: Writer, from: string, given: { 
   for (const one of sentences as (string | Outgoing)[]) {
     if (typeof one === 'string') { words.push(one); continue; }
     const read = await command.plans.file(from, one.path);
-    if (!read) return refuse('failed', safe`the file ${one.path} cannot be read`);
+    if (!read) return { ...refuse('failed', safe`the file ${one.path} cannot be read`), hushed: safe`a file of the plan cannot be read` };
     files.push({ path: read.path, sha256: read.sha256 });
     words.push(`the file "${read.path.split('/').pop()}", ${read.bytes.length} bytes, SHA-256 ${read.sha256.slice(0, 16)}`);
   }
   const plain = plainText(before);
-  if (plain === null) return refuse('failed', safe`"before" of plan is not plain data`);
+  if (plain === null) return told('failed', safe`"before" of plan is not plain data`);
   return { what: words, before: JSON.parse(plain), files };
 }
 
@@ -66,7 +67,7 @@ function inTab(command: Writes, profile: string, script: string, lies: string, w
   const run = <T>(work: (given: Given) => Promise<T>, broke: () => Promise<unknown>) => alone(command, profile, lies, `write ${script}`, wait, (left) => withTab(command, profile, `write ${script}`, left, async (tab, turn, beside) => {
     try { return await work({ tab, turn, beside, pace, folder, kept }); } finally { pace.close(); }
   })).catch(async (e: unknown) => {
-    const why = command.quiet ? UNSAID : safeText(firstLine(e));
+    const why = await thrownBy(command, e);
     kept.missing.unshift(why);
     await broke();
     command.say(safe`written: ${folder.path}`);
@@ -85,7 +86,7 @@ export async function write(command: Writes, given: string | null, script: strin
   if (unknown) return failed(unknown);
   const loaded = await command.library.writer(script, name);
   if ('missing' in loaded) return failed(refuse('wrong', safe`"${script}" changes no page: there is no ${loaded.missing}`));
-  if ('broken' in loaded) return failed(refuse('failed', safe`${loaded.broken}`));
+  if ('broken' in loaded) return failed({ ...refuse('failed', safe`${loaded.broken}`), hushed: safe`the script did not load` });
   const folder = await command.results.folder(folderLabel(script.split('/').pop() ?? script), options.out);
   if (options.out !== undefined && await command.plans.load(folder.path)) return failed(holdsPlan(folder.path));
   const asked = { command: 'write', step: 'plan', profile: name, script, args: argsBy(options.args, command.quiet) };
@@ -94,7 +95,7 @@ export async function write(command: Writes, given: string | null, script: strin
   /** Another plan may have come into the folder meanwhile; then its results stay. */
   const leave = async () => { if (saved || !(await command.plans.load(folder.path))) await at.leave(); };
 
-  const result = await at.run(async (given): Promise<{ out: Safe[] } | Refusal> => {
+  let result = await at.run(async (given): Promise<{ out: Safe[] } | Refusal> => {
     const store = await keptOf(command.memory, name, loaded.folder);
     const made = await makePlan(command, loaded.writer, command.folder, { ...given, most: options.most ?? MOST }, store, options.args);
     if (isRefusal(made)) return made;
@@ -106,7 +107,10 @@ export async function write(command: Writes, given: string | null, script: strin
     };
   }, leave);
   await Promise.all(at.kept.writes);
-  if (isRefusal(result)) at.kept.missing.unshift(command.quiet ? hush(result).why : result.why);
+  if (isRefusal(result)) {
+    result = await quietly(command, result);
+    at.kept.missing.unshift(result.why);
+  }
   await leave();
   if (isRefusal(result)) return failed(result, [safe`${folder.path}`]);
   // Nothing is done yet, so that no program takes it for done.
@@ -125,7 +129,7 @@ export async function confirm(command: Writes, from: string, wait: number | unde
   if (unknown) return failed(unknown);
   const loaded = await command.library.writer(script, name);
   if ('missing' in loaded) return failed(refuse('wrong', safe`there is no ${loaded.missing}`));
-  if ('broken' in loaded) return failed(refuse('failed', safe`${loaded.broken}`));
+  if ('broken' in loaded) return failed({ ...refuse('failed', safe`${loaded.broken}`), hushed: safe`the script did not load` });
   const folder = await command.results.folder(folderLabel(script.split('/').pop() ?? script), saved.folder);
   const asked = { command: 'write', step: 'change', profile: name, script, args: argsBy(args, command.quiet) };
   const at = inTab(command, name, script, loaded.folder, wait, folder, asked);
@@ -185,7 +189,8 @@ export async function confirm(command: Writes, from: string, wait: number | unde
     if (!isRefusal(ended)) ended = (await store.remember()) ?? ended;
     if (ended === spent) return ended;
     if (isRefusal(ended)) {
-      at.kept.missing.unshift(command.quiet ? hush(ended).why : ended.why);
+      ended = await quietly(command, ended);
+      at.kept.missing.unshift(ended.why);
       if (changing) at.kept.missing.push(safe`the change was begun: nobody knows how much of it arrived, so look at the page; done.json names what was done`);
     }
     await at.leave();

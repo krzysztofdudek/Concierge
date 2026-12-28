@@ -98,12 +98,12 @@ A script is a folder: `script.mjs`, and `About.md` with what it does, which page
 
 - `call(url)` asks the page's API from inside the page. `like` copies the headers that the page itself sent, and only to the site it sent them to.
 - `call(url, { as: 'bytes' })` gives the answer as bytes, for a picture or a file, with the same pace, refusals and limits as any other.
-- `call(url, { take: [403] })` gives that answer back to the script and the run goes on, for a page where one thing among many is closed to the person. It is for 403 and 404 alone: a 401, a 429 or a captcha is about the whole site. The third 403 of a run in a row ends it all the same.
+- `call(url, { take: [403] })` gives that answer back to the script and the run goes on, for a page where one thing among many is closed to the person. It is for 403 and 404 alone: a 401, a 429 or a captcha is about the whole site. Only from a second host that `to` names may a 401 be taken too, for such a host may know the sign-in of the page for some of its files and not for others. A host that `page` itself was led on to is the page's own and not a second one. The third 403 of a run in a row ends it all the same.
 - `call(url, { like, to: 'https://files.example' })` sends the copied headers to that one other site too, which the script names itself, because some pages keep their pictures and files on a host of their own. With a star in front of the host, `https://*.files.example`, it names the subdomains of that host; a star alone, or before an ending such as `*.com` or `*.co.uk`, is refused. Write `to` as fixed words, never take it from what a page or a message says. It is `https`, unless the page itself is `http`. Without `to` the headers go only where the page sent them. An address of any other site gets none. A redirect is looked at before each of its steps: a step to any other site, or down to `http`, goes without them, with the cookies the browser has for it, and takes no body along. The page sends the question itself, so the site sees the `Origin`, the `Referer` and the connection of a real page. For that one question a service worker of the site is passed by, because what it sends cannot be looked at. Where there is no page to ask from, the browser sends the question itself, with the `Origin`, `Referer` and `Accept-Language` that the page sent with the request it copied: that is so for headers kept from an earlier `page`, and for a host in `to` that does not let a page ask it.
 - `call(url, { method: 'POST', body, reads: true })` is for an API that reads by POST. With `reads` the author of the script says that nothing changes on the page.
 - `save(name, data)` writes into the folder of results, `log(text)` tells how it goes.
 - Every run leaves `result.json`: what was asked, what was got, and what is missing. A run that failed leaves it too.
-- A profile may say `"quiet": true` in `config.json`. Then `result.json`, the lines on the screen and what `serve` writes name no address, no value of an argument and no title of a page: only the script, the sites, how many requests, and the ends. For a profile whose addresses already tell too much. What a script saves or logs is its own, and what the person's own command prints as its answer stays.
+- A profile may say `"quiet": true` in `config.json`. Then `result.json`, the lines on the screen and what `serve` writes name no address, no value of an argument and no title of a page: only the script, the sites, how many requests, and the ends. For a profile whose addresses already tell too much. What a script saves or logs is its own, and what the person's own command prints as its answer stays. A run that failed says what kind of end it was, with the status and the site. The whole reason, with its address, stands in one file on this computer, `data/local/why/<profile>/`, which the line names; the last twenty stay, and `forget` takes them away.
 - A run whose tab, window or browser is gone ends with 1 and leaves `result.json`, also when the script waits on something of its own.
 - `scripts [<profile>]` lists the learned scripts of a profile, each with its page and what it does, from `About.md`, and says first which folder it read. So the next agent finds them before it learns a page anew.
 
@@ -172,14 +172,14 @@ changed: the list "Tools" (12) has the name "Spring"
 
 ```
 $ concierge status
-concierge 0.4.0 works: 2 profiles: home (signed in once, its browser runs); work (signed in once)
+concierge 0.4.1 works: 2 profiles: home (signed in once, its browser runs); work (signed in once)
 $ concierge status
-concierge 0.4.0 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
+concierge 0.4.1 waits for you: there is no profile yet. "concierge profiles add <name>", then "concierge sign-in <name> <address>"
 ```
 
-A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.4.0 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
+A profile counts as signed in once a `sign-in` has ended there; one made before this mark counts as signed in. It ends with 0 when it works, with 3 when it waits for the person (no profile, or none in which anybody signed in yet), and with 1 when something is broken: settings that cannot be read, a browser that does not answer, a folder that cannot be written. Then one sentence says what, and what mends it: `concierge 0.4.1 is broken: …`. A profile that a cut `forget` left half deleted is broken too, for its sign-ins are still on the computer. Every line of `status` begins with the version, for a report of a fault. A Chromium that is not here yet is not broken: the line adds that the first command fetches it. Whether a site still knows the person, only `check` can say.
 
-Every profile has its own words after its name, so that none is read as true of another: `concierge 0.4.0 works: 2 profiles: home (signed in once, its browser runs); work (nobody signed in yet)`. It ends with 0 while one profile is signed in. "Signed in once" and not "signed in", for only `check` knows whether the sign-in still holds.
+Every profile has its own words after its name, so that none is read as true of another: `concierge 0.4.1 works: 2 profiles: home (signed in once, its browser runs); work (nobody signed in yet)`. It ends with 0 while one profile is signed in. "Signed in once" and not "signed in", for only `check` knows whether the sign-in still holds.
 
 When the last start of Chromium failed for want of a system library or of a sandbox, `status` says so with what mends it and ends with 1. It starts nothing to know it: the failed start leaves a note beside the profiles, and the next good one takes it away.
 
@@ -187,7 +187,7 @@ On the computer with the browser, when `computers` in `config.json` names others
 
 ```
 $ concierge status
-concierge 0.4.0 works: 2 profiles: garden (signed in once); home (signed in once). "concierge serve" runs: attic connected, den not connected
+concierge 0.4.1 works: 2 profiles: garden (signed in once); home (signed in once). "concierge serve" runs: attic connected, den not connected
 ```
 
 A computer that is not connected is named and is not broken. A `serve` that does not run is: `status` ends with 1 and says how it is started.
@@ -226,7 +226,7 @@ written: /home/you/.oma/concierge/data/results/2027-05-12 10.15.02 look-quotes.t
 - **These limits stop mistakes.** They are no wall against somebody who means harm: a script on the computer with the browser may do anything, and a page can find ways past them. So a profile is given only to a computer that the person trusts with what its pages show.
 - **What comes back** is what an agent on the computer with the browser would get: the page as the person sees it, its files, what a script saved. The profile itself, with its cookies and tokens, never travels. So a computer is given only the profiles whose pages it may see.
 - **When nobody answers,** because the laptop sleeps or `serve` does not run, the command says so and waits. An hour, or `--wait`, is the time for everything: for the line and for the turn at the browser. Then it ends with 75. Ctrl-C ends it here and there. `--wait 0` still gives the other computer five seconds to answer. A connection that breaks in the middle ends the command with 1 on the asking computer, and what had come is kept and named as not whole. On the computer with the browser the command is stopped, and killed when it has not ended within five seconds. Nothing is asked a second time by itself. A fault in one command ends that command with 1 and one sentence; `serve` goes on.
-- What a command says names no folder of the other computer: `written:` names the one here, and `scripts` says on which computer they lie.
+- What a command says names no folder of the other computer: `written:` names the one here, `scripts` says on which computer they lie, and a path in a failure reads `a path on laptop`.
 - `status` on the asking computer tells three things apart. Connected: the other computer answers, and these are the profiles it may use. Not connected now: it was, and since when; it may sleep. No connection recorded yet: what the computer with the browser needs in its settings.
 - Both computers need at least 0.2.0. When the two do not understand each other, the message, or the log of `serve`, says which side to update.
 - A file whose name is not a plain name is left out and named under `missing`.

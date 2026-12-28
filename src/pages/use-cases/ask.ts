@@ -1,11 +1,12 @@
-import { fault } from '../../shared/domain/fault.ts';
+import { quietly, thrownBy } from '../../browser/use-cases/why.ts';
 import { sameSite } from '../../browser/domain/site.ts';
 import type { Heard } from '../../browser/ports/browser.ts';
 import { call } from '../../browser/use-cases/call.ts';
 import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
 import { makePace } from '../../browser/use-cases/pace.ts';
 import { openPage, watch } from '../../browser/use-cases/watch.ts';
-import { done, failed, firstLine, hush, isRefusal, refuse, UNSAID, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { fault } from '../../shared/domain/fault.ts';
+import { done, failed, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, safeHtml, safeJson, safeText, safeUrl, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import type { Results } from '../../shared/ports/results.ts';
 import { click, holdOf } from './page.ts';
@@ -28,7 +29,7 @@ export async function ask(command: Command & { results: Results }, name: string,
     : { command: 'ask', profile: name, page: safeUrl(page), address: safeUrl(address), like: like && safeText(like), click: clicks, reads };
   const leave = () => folder.write('result.json', safeJson({ asked, got, missing: quiet ? missing.map(sitesOnly) : missing }));
 
-  const result = await withTab(command, name, 'ask', options.wait, async (tab): Promise<Safe[] | Refusal> => {
+  let result = await withTab(command, name, 'ask', options.wait, async (tab): Promise<Safe[] | Refusal> => {
     const sent: Heard[] = [];
     const listened = tab.listen({ asked: (request) => sent.push(request) });
     const seen = watch(tab);
@@ -47,7 +48,7 @@ export async function ask(command: Command & { results: Results }, name: string,
       const answer = await call({ tab, seen, sent, pace, fence: command.fence }, address, like === undefined ? { credentials: sameSite(tab.address(), address) ? 'include' : 'same-origin' } : { like });
       if ('no' in answer) return answer.no;
       const type = (answer.headers['content-type'] ?? '').split(';')[0] ?? '';
-      if (answer.text && !TEXT.test(type)) return refuse('failed', safe`the answer is ${type || 'of no named type'}, and "ask" takes text and JSON only: ${safeUrl(address)}`);
+      if (answer.text && !TEXT.test(type)) return { ...refuse('failed', safe`the answer is ${type || 'of no named type'}, and "ask" takes text and JSON only: ${safeUrl(address)}`), hushed: safe`the answer is not text or JSON` };
       const content = type.includes('html') ? safeHtml(answer.text) : safeText(answer.text);
       got.push(await folder.write(type.includes('json') ? 'answer.json' : 'answer.txt', content));
       return [safe`${answer.status} ${type || '-'} ${safeUrl(answer.url)}`, content];
@@ -59,14 +60,17 @@ export async function ask(command: Command & { results: Results }, name: string,
       await hold.stop();
     }
   }).catch(async (e: unknown) => {
-    const why = quiet ? UNSAID : safeText(firstLine(e));
+    const why = await thrownBy(command, e);
     missing.unshift(why);
     await leave();
     command.say(safe`written: ${folder.path}`);
     throw fault(why);
   });
 
-  if (isRefusal(result)) missing.unshift(quiet ? hush(result).why : result.why);
+  if (isRefusal(result)) {
+    result = await quietly(command, result);
+    missing.unshift(result.why);
+  }
   await leave();
   const err = [safe`written: ${folder.path}`];
   return isRefusal(result) ? failed(result, [], err) : done(result, err);

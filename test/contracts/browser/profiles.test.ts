@@ -7,12 +7,25 @@ import { makePace } from '../../../sim/pace.ts';
 import { simulatedProfiles } from '../../../sim/ports/browser/profiles.ts';
 import { makeComputer } from '../../../sim/ports/computer.ts';
 import { village } from '../../../sim/worlds/village.ts';
+import { asItIs } from '../../../src/shared/domain/secrets.ts';
 import { diskProfiles } from '../../../src/browser/adapters/profiles/disk.ts';
 import type { Profiles } from '../../../src/browser/ports/profiles.ts';
 import saved from '../../saved-worlds/0.1.0/config.json' with { type: 'json' };
 import { scratch } from '../../driver/real.ts';
 
-function contract(side: string, make: (t: TestContext, config?: unknown) => Profiles) {
+function contract(side: string, make: (t: TestContext, config?: unknown) => Profiles, reasons: (profiles: Profiles, name: string) => string[]) {
+  test(`${side} profiles: the reason of a failure is kept for its profile, the last twenty, until the profile is set aside`, async (t) => {
+    const profiles = make(t);
+    for (const name of ['a', 'b']) await profiles.add(name);
+    assert.match(await profiles.keepWhy('a', 1000, asItIs('first')), /data\/local\/why\/a\/[^/]+$/);
+    await profiles.keepWhy('b', 1000, asItIs('of b'));
+    for (let n = 2; n <= 22; n++) await profiles.keepWhy('a', 1000 + n, asItIs(`number ${n}`));
+    const kept = reasons(profiles, 'a');
+    assert.equal(kept.length, 20);
+    assert.deepEqual([kept[0]!.trim(), kept.at(-1)!.trim(), reasons(profiles, 'b').length], ['number 3', 'number 22', 1]);
+    await profiles.setAside('a');
+    assert.deepEqual([reasons(profiles, 'a'), reasons(profiles, 'b').length], [[], 1]);
+  });
   test(`${side} profiles: those that are made are listed, and making one again changes nothing`, async (t) => {
     const profiles = make(t);
     assert.deepEqual(await profiles.list(), []);
@@ -74,11 +87,14 @@ function contract(side: string, make: (t: TestContext, config?: unknown) => Prof
   });
 }
 
+const sides = new Map<Profiles, (name: string) => string[]>();
 contract('simulated', (_t, config) => {
   const computer = makeComputer({ pace: makePace(), site: village.site, origin: village.origin, elsewhere: village.elsewhere, sibling: village.sibling, now: 0 });
   computer.config = config;
-  return simulatedProfiles(computer, 1);
-});
+  const profiles = simulatedProfiles(computer, 1);
+  sides.set(profiles, (name) => computer.why.get(name) ?? []);
+  return profiles;
+}, (profiles, name) => sides.get(profiles)!(name));
 
 function real(home: string, config?: unknown) {
   if (config) {
@@ -89,7 +105,18 @@ function real(home: string, config?: unknown) {
 }
 // The mark for Time Machine has tests of its own, below. What says nothing of it starts no program for it.
 const unmarked = (home: string) => diskProfiles(home, { timeMachine: null });
-contract('real', (t, config) => { const home = scratch(t); real(home, config); return unmarked(home); });
+contract('real', (t, config) => {
+  const home = scratch(t);
+  real(home, config);
+  const profiles = unmarked(home);
+  sides.set(profiles, (name) => {
+    const folder = join(home, 'data', 'local', 'why', name);
+    if (!existsSync(folder)) return [];
+    assert.equal(statSync(folder).mode & 0o777, 0o700);
+    return readdirSync(folder).sort().map((file) => readFileSync(join(folder, file), 'utf8'));
+  });
+  return profiles;
+}, (profiles, name) => sides.get(profiles)!(name));
 
 test('real profiles: the folder is closed to others and marked for backup programs to leave out', async (t) => {
   const home = scratch(t);

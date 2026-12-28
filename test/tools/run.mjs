@@ -8,10 +8,11 @@
 // What failed the last time runs first. The last line, REPORT, says what was real; copy it as it stands.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, globSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guard } from './leftovers.mjs';
 import { linesOf, watchedBy } from './watch.mjs';
 
 if (process.env.NODE_TEST_CONTEXT) throw new Error('a test runner took this program for a test; keep it in a folder that the runner does not search, such as tools/');
@@ -21,7 +22,7 @@ if (process.env.NODE_TEST_CONTEXT) throw new Error('a test runner took this prog
 const FILES = { memory: 'test/behaviour/**/*.test.ts', contracts: 'test/contracts/**/*.test.ts', whole: 'test/smoke/**/*.test.ts' };
 /** How many programs the tests of a file may start, with those that these start in turn; one that is not here starts none.
  * Where commands wait for each other the number varies: whoever waits asks `ps` again each time it looks. */
-const PROGRAMS_MOST = { 'test/contracts/browser/browser.test.ts': 8, 'test/contracts/browser/profiles.test.ts': 3, 'test/contracts/browser/queue.test.ts': 14, 'test/smoke/program.test.ts': 57, 'test/contracts/far/wire.test.ts': 1, 'test/contracts/shared/program.test.ts': 2 };
+const PROGRAMS_MOST = { 'test/contracts/browser/browser.test.ts': 8, 'test/contracts/browser/profiles.test.ts': 3, 'test/contracts/browser/queue.test.ts': 14, 'test/smoke/program.test.ts': 53, 'test/smoke/leftovers.test.ts': 4, 'test/contracts/far/wire.test.ts': 1, 'test/contracts/shared/program.test.ts': 2 };
 /** Tests that may be skipped, as 'the name of the test': 'why, and who allowed it'. */
 const MAY_SKIP = {
   'real browser: with a window a page sees what it sees without one': 'opens a window, so it runs only on a virtual screen (CONCIERGE_VIRTUAL_SCREEN); the order for the first Linux trial allowed it',
@@ -79,15 +80,18 @@ function shares({ files, args }) {
 }
 
 const running = new Set();
-/** What the tests started. */
-const place = mkdtempSync(join(tmpdir(), 'test-run-'));
+/** What the tests make and start. The watcher removes it, and ends what is left of it, when this run is gone. Short, for the sockets under it. */
+const place = mkdtempSync(join(tmpdir(), 't-'));
+guard(place);
+const STARTED = join(place, 'started');
 const LOG = join(place, 'log');
-process.on('exit', () => { for (const child of running) child.kill('SIGKILL'); rmSync(place, { recursive: true, force: true }); });
+process.on('exit', () => { for (const child of running) child.kill('SIGKILL'); });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
 
 function runShare(share) {
-  const child = spawn(process.execPath, ['--test', '--test-isolation=none', '--test-force-exit', `--test-timeout=${TEST_HANGS_MS}`, `--test-reporter=${new URL('reporter.mjs', import.meta.url)}`, ...share.args, ...share.files], { cwd: root, env: { ...process.env, TZ: ZONE, ...watchedBy(LOG) }, stdio: ['ignore', 'pipe', 'pipe'], timeout: RUN_HANGS_MS, killSignal: 'SIGKILL' });
+  const child = spawn(process.execPath, ['--test', '--test-isolation=none', '--test-force-exit', `--test-timeout=${TEST_HANGS_MS}`, `--test-reporter=${new URL('reporter.mjs', import.meta.url)}`, ...share.args, ...share.files], { cwd: root, env: { ...process.env, TZ: ZONE, TMPDIR: place, TEST_STARTED: STARTED, ...watchedBy(LOG) }, stdio: ['ignore', 'pipe', 'pipe'], timeout: RUN_HANGS_MS, killSignal: 'SIGKILL' });
   running.add(child);
+  appendFileSync(STARTED, `${child.pid} ${Date.now()}\n`);
   let [out, bad] = ['', ''];
   child.stdout.setEncoding('utf8').on('data', (part) => { out += part; });
   child.stderr.setEncoding('utf8').on('data', (part) => { bad += part; });

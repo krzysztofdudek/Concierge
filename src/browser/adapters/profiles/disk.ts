@@ -33,6 +33,8 @@ export function diskProfiles(home: string, { timeMachine = process.platform === 
   const unsigned = (name: string) => join(root, name, 'concierge-nobody-signed-in');
   const ASIDE = /^\.forgotten-([a-z0-9][a-z0-9-]*)\.\d+$/;
   const entries = async () => (existsSync(root) ? (await readdir(root)).sort() : []);
+  const whyOf = (name: string) => join(local, 'why', name);
+  let kept = 0;
   const names = async () => (await entries()).filter(isProfileName);
 
   function unwritable(folder: string): boolean {
@@ -113,8 +115,20 @@ export function diskProfiles(home: string, { timeMachine = process.platform === 
       const taken = new Set(await entries());
       let n = 1;
       while (taken.has(`.forgotten-${name}.${n}`)) n++;
+      // Before the profile goes: after it, no forget would come back for them.
+      await rm(whyOf(name), { recursive: true, force: true });
       await rename(folder, join(root, `.forgotten-${name}.${n}`));
       return points;
+    },
+    async keepWhy(name, at, reason) {
+      const folder = whyOf(name);
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      await chmod(folder, 0o700);
+      // Sorted by their names they lie in the order they came.
+      const file = join(folder, `${String(at).padStart(15, '0')}-${process.pid}-${String(kept++).padStart(4, '0')}.txt`);
+      await writeFile(file, `${reason}\n`, { mode: 0o600 });
+      for (const old of (await readdir(folder)).sort().slice(0, -20)) await rm(join(folder, old), { force: true });
+      return file;
     },
     async leftovers() {
       return [...new Set((await entries()).flatMap((entry) => ASIDE.exec(entry)?.[1] ?? []))];

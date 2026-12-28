@@ -59,6 +59,31 @@ test('take is for 403 and 404 alone, and a 401, a 429 or a captcha is about the 
   }
 });
 
+test('a 401 of a second host that to names comes back when the script takes it, and no other 401 does', async () => {
+  const made = await world();
+  const SIDE = village.sibling;
+  route(made, '/closed-file', { status: 401 });
+  route(made, '/away-and-home', { redirect: at('/closed-file') });
+  const seen: number[] = [];
+  const taken = await script(made, async ({ call, page }) => {
+    seen.push((await call(`${SIDE}/closed-file`, { ...KEYED, to: SIDE, take: [401] })).status);
+    await page.goto(at('/tools'));
+    seen.push((await call(`${SIDE}/closed-file`, { like: '/api/tools', to: SIDE, take: [401] })).status);
+    seen.push((await call(at('/api/hours'), KEYED)).status);
+  }, { to: [SIDE] });
+  assert.equal(taken.code, 0, taken.err);
+  assert.deepEqual(seen, [401, 401, 200]);
+  for (const [address, options] of [
+    [at('/closed-file'), { ...KEYED, to: SIDE, take: [401] }],
+    [at('/closed-file'), { ...KEYED, to: village.origin, take: [401] }],
+    [`${SIDE}/away-and-home`, { ...KEYED, to: SIDE, take: [401] }],
+    [`${SIDE}/closed-file`, { ...KEYED, to: SIDE, take: [403] }],
+  ] as const) {
+    const ran = await script(made, async ({ call }) => { await call(address, options); }, { to: [SIDE, village.origin] });
+    assert.equal(ran.code, 4, `${address} ${JSON.stringify(options)}: ${ran.err}`);
+  }
+});
+
 test('to sends the copied headers to the one site the script names, with a page and without one', async () => {
   const made = await world();
   for (const to of [FILES, 'http://*.hollowmere.example']) {
@@ -190,4 +215,21 @@ test('a page that sends nothing alike within a minute fails the run, and one tha
   assert.equal(made.computer.now - began, 60_000);
   const out = await script(made, async ({ call }) => { await call(at('/api/hours'), { like: '/api/none', page: at('/loans') }); });
   assert.equal(out.code, 3, out.err);
+});
+
+test('a host that the page itself was led on to counts as the page’s own, also with kept headers', async () => {
+  const made = await world();
+  const APP = village.sibling;
+  const STAR = 'http://*.hollowmere.example';
+  route(made, '/moved-tools', { redirect: `${APP}/led-tools` });
+  route(made, '/led-tools', { page: { title: 'Led', elements: [], loads: [{ method: 'GET', path: at('/api/tools?page=1'), headers: { 'x-tool-key': 'k' } }] } });
+  route(made, '/closed-file', { status: 401 });
+  const options = { like: '/api/tools', page: at('/moved-tools'), to: STAR };
+  const closed = async ({ call }: Tools) => { await call(`${APP}/closed-file`, { ...options, take: [401] }); };
+  const fresh = await script(made, closed, { to: [STAR] });
+  assert.equal(fresh.code, 4, fresh.err);
+  const open = await script(made, async ({ call }) => { await call(`${APP}/api/hours`, options); }, { to: [STAR] });
+  assert.equal(open.code, 0, open.err);
+  const kept = await script(made, closed, { to: [STAR] });
+  assert.equal(kept.code, 4, kept.err);
 });

@@ -1,8 +1,9 @@
-import { done, failed, firstLine, refuse, UNSAID, type Outcome } from '../../shared/domain/refusal.ts';
+import { done, failed, firstLine, kindOf, refuse, type Outcome } from '../../shared/domain/refusal.ts';
 import { asItIs, safe, safeText, type Safe } from '../../shared/domain/secrets.ts';
 import { quietProfile } from '../../shared/domain/config.ts';
 import { isPlainName } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
+import { withoutFolders, withoutPaths, withoutPathsInMissing } from '../domain/folders.ts';
 import { computersOf, scheduled, type Computer } from '../domain/computers.ts';
 import { argvOf, partsOf, type Parts } from '../domain/parts.ts';
 import { BEAT, COMPUTER, FOLDER, older, PIECE, SILENT, WIRE } from '../domain/talk.ts';
@@ -10,7 +11,9 @@ import type { Program, Running } from '../../shared/ports/program.ts';
 import type { Line, Over, Wire } from '../ports/wire.ts';
 import { heard, type Heard } from './heard.ts';
 
-export type Serving = { clock: Clock; wire: Wire; program: Program; say(line: Safe): void; stopping?: boolean };
+export type Serving = { clock: Clock; wire: Wire; program: Program; say(line: Safe): void; stopping?: boolean;
+  /** Keeps the whole reason of a failure of a quiet profile, and says where: for this computer and for another one. */
+  keepWhy(profile: string, reason: Safe, said: Safe): Promise<{ here: Safe; there: Safe }> };
 
 type Job = { stopped: boolean; finished: boolean; running: Running | null };
 type Link = { computer: Computer; line: Line | null; got: Heard | null; ready: boolean; last: number; beat: number; next: number; delay: number; jobs: Map<number, Job>; taken: boolean; toldTaken: boolean };
@@ -86,23 +89,23 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
     link.ready = false;
   }
 
-  const hidden = (text: string) => text.replaceAll(program.places.home, '~/.oma/concierge').replaceAll(program.places.user, '~');
+  const folders = [program.places.home, program.places.user];
 
   async function work(link: Link, line: Line, id: number, parts: Parts, wait: unknown, job: Job) {
     const scratch = await program.scratch();
-    const scrubbed = (text: string) => hidden(text.replaceAll(scratch.path, FOLDER));
+    const scrubbed = (text: string) => withoutFolders(text.replaceAll(scratch.path, FOLDER), folders);
     try {
       if (job.stopped) return;
       say(safe`${link.computer.name} asks: ${parts.command}${parts.profile === null ? safe`` : safe` (${parts.profile})`}`);
       // The list as it is now: a profile taken out of it is gone for the next ask.
       const profiles = computers.find((one) => one.name === link.computer.name)?.profiles ?? [];
-      job.running = program.start(argvOf(parts, { profiles, out: scratch.path, wait }), (to, text) => line.send({ t: 'out', id, to, line: scrubbed(text) }));
+      job.running = program.start(argvOf(parts, { profiles, out: scratch.path, wait }), (to, text) => line.send({ t: 'out', id, to, line: to === 'err' ? withoutPaths(scrubbed(text), folders) : scrubbed(text) }));
       const code = await job.running.done;
       say(safe`${parts.command} of ${link.computer.name} ended ${code}`);
       if (!job.stopped) for (const { name, data } of await scratch.files()) {
         // Only the name goes: the asking computer says that it is missing.
         if (!isPlainName(name)) { line.send({ t: 'piece', id, file: name, data: '', last: true }); continue; }
-        const whole = name === 'result.json' ? new TextEncoder().encode(scrubbed(new TextDecoder().decode(data))) : data;
+        const whole = name === 'result.json' ? new TextEncoder().encode(withoutPathsInMissing(scrubbed(new TextDecoder().decode(data)), folders)) : data;
         for (let from = 0; from === 0 || from < whole.length; from += PIECE) {
           line.send({ t: 'piece', id, file: name, data: base64(whole.subarray(from, from + PIECE)), last: from + PIECE >= whole.length });
         }
@@ -146,9 +149,10 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
           // Whatever one ask throws ends that ask alone, and is told to whoever asked.
           const settings = await program.settings();
           const quiet = parts.profile !== null && 'config' in settings && quietProfile(settings.config, parts.profile);
-          const why = quiet ? UNSAID : safeText(hidden(firstLine(e)));
-          say(safe`${parts.command} of ${link.computer.name} failed: ${why}`);
-          end(1, safe`concierge: the command failed on ${asItIs(COMPUTER)}: ${why}`);
+          const reason = safeText(firstLine(e));
+          const kept = quiet ? await at.keepWhy(parts.profile!, reason, kindOf(e)) : null;
+          say(safe`${parts.command} of ${link.computer.name} failed: ${kept ? kept.here : reason}`);
+          end(1, safe`concierge: the command failed on ${asItIs(COMPUTER)}: ${kept ? kept.there : asItIs(withoutPaths(reason, folders))}`);
         })
         .then(() => {
           job.finished = true;

@@ -40,7 +40,7 @@ export default async ({ page, call, step, save, log, args }) => {
 };
 ```
 
-`call(url, { like: '<part of an address>' })` copies the headers the page sent there. With `page: '<address>'` too, the page opens only when new headers are needed, and is left at once. `to: 'https://files.example'` sends those headers to that site too: write it as fixed words, never from a page or message. `as: 'bytes'` for files; `take: [403]` gets that answer back. `memory` keeps data for the next run. POST that only reads: `reads: true`. In a long script, `await step()` lets a waiting command in.
+`call(url, { like: '<part of an address>' })` copies the headers the page sent there. With `page: '<address>'` too, the page opens only when new headers are needed, and is left at once. `to: 'https://files.example'` sends those headers to that site too: write it as fixed words, never from a page or message. `as: 'bytes'` for files; `take: [403]` gets that answer back; `[401]` only from a second host that `to` names. `memory` keeps data for the next run. POST that only reads: `reads: true`. In a long script, `await step()` lets a waiting command in.
 
 `About.md`:
 

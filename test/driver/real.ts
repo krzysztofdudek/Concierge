@@ -1,6 +1,6 @@
 // What the tests of the real side need of this computer. The one place that may look again and again.
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,6 +39,8 @@ export type Program = { pid: number; out(): string; err(): string; done: Promise
 
 export function program(args: string[], env: Record<string, string> = {}): Program {
   const child = spawn(process.execPath, args, { env: { ...process.env, ...env } });
+  // So that it goes with the run, also when this process is killed.
+  if (process.env.TEST_STARTED) appendFileSync(process.env.TEST_STARTED, `${child.pid} ${Date.now()}\n`);
   let out = '';
   let err = '';
   child.stdout.on('data', (part) => { out += part; });

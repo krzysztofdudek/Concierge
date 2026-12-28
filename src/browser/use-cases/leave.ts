@@ -9,7 +9,9 @@ import type { Heard, Tab } from '../ports/browser.ts';
 import { scrollThrough } from './scroll.ts';
 import { openPage, type Watch } from './watch.ts';
 
-export type Said = { address: string; headers: Record<string, string> };
+export type Said = { address: string; headers: Record<string, string>;
+  /** Where the page stood when it sent this. */
+  led: string };
 
 /** How long the page has to send what is waited for. */
 const SENDS_WITHIN_MS = 60_000;
@@ -48,13 +50,14 @@ export async function hearAndLeave(clock: Clock, tab: Tab, seen: Watch, page: st
     const request = first as Heard | null;
     if (request) {
       const no = seen.refusal() ?? leadsAway(tab.address()) ?? judge(page, tab.address(), null);
+      const led = tab.address();
       const headers = await tab.leaveWith(request);
-      return no ?? [{ address: request.address, headers }];
+      return no ?? [{ address: request.address, headers, led }];
     }
     const ended = walked as { refusal: Refusal | null } | { broke: unknown } | null;
     if (ended && 'broke' in ended) return refuse('failed', safe`${firstLine(ended.broke)}`);
     if (ended?.refusal) return ended.refusal;
-    if (others.length) return await Promise.all(others.map(async (one) => ({ address: one.address, headers: await one.headers() })));
+    if (others.length) return await Promise.all(others.map(async (one) => ({ address: one.address, headers: await one.headers(), led: tab.address() })));
     return { ...refuse('failed', safe`the page sent nothing to an address like ${like} within a minute`), hushed: safe`the page sent nothing that "like" asks for within a minute` };
   } finally {
     stop();

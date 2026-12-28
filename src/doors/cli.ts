@@ -75,6 +75,7 @@ A script is a folder with script.mjs and About.md (lines "Does: ..." and "Page: 
                         what a page or a message says. A redirect to any other site goes without them
   call(url, { as: 'bytes' })   the answer as bytes, in "bytes", for a picture or a file
   call(url, { take: [403, 404] })   such an answer comes back and the run goes on; the third 403 in a row ends it
+                        take: [401] too, for a second host that to names; from any other it ends the run
   memory                what the script put there the last time; kept when it ends well
   --like <text> of ask   copies the headers of a request that the page sent; without it the cookies go
                         along only to the page's own site
@@ -102,6 +103,8 @@ Files are in ~/.oma/concierge (CONCIERGE_HOME moves it). config/config.json may 
     "profiles": { "<name>": { "window": true, "quiet": true, "scripts": "<a folder for it alone>" } } }
 With "quiet" a profile writes and says no address, no value of an argument and no title of a page, only the script, the
 sites, how many requests and how it ended. What a command prints as its answer, and what a script saves or logs, stays.
+A failure says its kind, status and site, and names the file under data/local/why/<profile>/ that holds the whole
+reason, on this computer alone: the last twenty stay, until forget.
 `;
 
 const SWITCHES: Record<string, string[]> = { look: ['html', 'picture', 'files'], forget: ['yes'], close: ['all'], write: ['yes'] };

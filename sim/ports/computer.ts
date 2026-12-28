@@ -44,6 +44,8 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     /** Files of the person, by their path. */
     files: new Map<string, string>(),
     /** What the schedules keep, the alarms that were started, and how the alarm command ends. */
+    /** The whole reasons of failures, by profile. */
+    why: new Map<string, string[]>(),
     schedules: null as string | null,
     told: [] as string[][],
     foldersMade: 0,

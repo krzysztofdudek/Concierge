@@ -306,3 +306,34 @@ test('status on the asking computer tells a computer with no connection recorded
   await two.later(26 * 3_600_000);
   assert.match((await two.run('status')).out, /since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(it may sleep\)/);
 });
+
+const HOME = /\/made-up\/home/;
+
+test('what serve says of a thrown ask names no folder of its computer, and its own line names the file', async () => {
+  const two = await openTwo(village);
+  two.laptop.computer.config = { ...two.laptop.computer.config as object, profiles: { garden: { quiet: true } } };
+  const serving = await two.serve();
+  two.laptop.computer.faults.add('scratch');
+  const broken = await two.run('look', 'garden', at('/'));
+  assert.equal(broken.code, 1);
+  assert.match(broken.err, /it did not come through; the whole reason is kept on laptop, in data\/local\/why\/garden\//);
+  assert.doesNotMatch(broken.err, HOME);
+  assert.match(serving.err, /the whole reason is in \/made-up\/home\/\S*data\/local\/why\/garden\//);
+});
+
+test('no path of the computer with the browser goes over, from serve itself or from the command it started', async () => {
+  const two = await openTwo(village);
+  const paths = `EACCES: permission denied, open '/made-up/home/My Things/a b.txt', then /made-up/home/.oma/concierge/data/x and /opt/made-up/tool`;
+  two.laptop.learn('throws', () => { throw new Error(paths); });
+  const serving = await two.serve();
+  const ran = await two.run('run', 'garden', 'throws', '--out', 'kept');
+  const said = ran.err + two.attic.files('kept')['result.json'];
+  assert.match(said, /EACCES: permission denied/);
+  assert.doesNotMatch(said, /made-up\/(home|tool)|My Things|\.oma/);
+  two.laptop.computer.spawn = () => { throw new Error(paths); };
+  const broken = await two.run('look', 'garden', at('/'));
+  assert.equal(broken.code, 1);
+  assert.match(broken.err, /EACCES: permission denied/);
+  assert.doesNotMatch(broken.err, /made-up\/(home|tool)|My Things|\.oma/);
+  assert.match(serving.err, /made-up\/home\/My Things/);
+});

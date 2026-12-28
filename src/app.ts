@@ -6,6 +6,7 @@ import { forget, type Forget } from './browser/use-cases/forget.ts';
 import { addProfile, listProfiles } from './browser/use-cases/profiles.ts';
 import { signIn } from './browser/use-cases/sign-in.ts';
 import { status } from './browser/use-cases/status.ts';
+import { keepReason, quietly, thrownBy } from './browser/use-cases/why.ts';
 import type { Areas } from './browser/ports/areas.ts';
 import type { Browser } from './browser/ports/browser.ts';
 import type { Profiles } from './browser/ports/profiles.ts';
@@ -31,7 +32,7 @@ import type { Memory as ScheduleMemory } from './schedules/ports/memory.ts';
 import { confirm, write, type Writing } from './scripts/use-cases/write.ts';
 import type { Plans } from './scripts/ports/plans.ts';
 import { fault } from './shared/domain/fault.ts';
-import { failed, hush, isRefusal, UNSAID, type Outcome, type Refusal } from './shared/domain/refusal.ts';
+import { failed, hush, isRefusal, type Outcome, type Refusal } from './shared/domain/refusal.ts';
 import { safe, joined, type Safe } from './shared/domain/secrets.ts';
 import { VERSION } from './shared/domain/version.ts';
 import type { Clock } from './shared/ports/clock.ts';
@@ -46,10 +47,10 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false
   const quieted = async (work: () => Promise<Outcome>): Promise<Outcome> => {
     try {
       const outcome = await work();
-      return command.quiet && outcome.refusal ? { ...outcome, refusal: hush(outcome.refusal) } : outcome;
+      return outcome.refusal ? { ...outcome, refusal: await quietly(command, outcome.refusal) } : outcome;
     } catch (e) {
       if (!command.quiet) throw e;
-      throw fault(UNSAID);
+      throw fault(await thrownBy(command, e));
     }
   };
   /** Without a name it is the profile of the area of the folder. */
@@ -57,7 +58,7 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false
     const found = name ?? await profileOfFolder(command);
     return isRefusal(found) ? failed(found) : quieted(() => then(found));
   };
-  const far = { ...ports, say, print, lines: new Set<Line>(), stopping: false };
+  const far = { ...ports, say, print, lines: new Set<Line>(), stopping: false, keepWhy: (name: string, reason: Safe, said: Safe) => keepReason({ ...command, profile: name }, reason, said) };
   let serving: Promise<Outcome> | null = null;
   const told = { clock: ports.clock, program: ports.program, schedules: ports.schedules };
   /** `serve` also starts the scripts of the schedules, until it is stopped. */

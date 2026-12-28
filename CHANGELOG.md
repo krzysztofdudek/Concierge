@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.1 (2026-12-28)
+
+### For the agent that updates
+- **Why:** A `concierge serve` that was started before the update runs the old code.
+- **Do:** Stop `concierge serve` and start it again.
+- **Only when:** `concierge serve` was running on this computer during the update.
+- **Restarts:** `concierge serve`. The browsers keep running and keep their sign-ins. A command that another computer had running through it ends and has to be asked again.
+- **Check:** `concierge status` begins with `concierge 0.4.1`, and with computers in `config.json` says that `serve` runs.
+
+### Changed
+
+- When a command of a `"quiet": true` profile fails, it says what kind of failure it was, with the status and the site where there is one, and names a file that holds the whole reason with its address. The files lie under `data/local/why/<profile>/` on the computer with the browser. The last twenty stay, and `forget` deletes them. The alarm of a schedule carries the same.
+- `call(url, { take: [401], to })` gives back a 401 from a second host that `to` names, and the run goes on. A 401 from any other host still ends the run.
+
+### Fixed
+
+- A failure that went to another computer could name folders of the computer with the browser. It now says `a path on <name>` in their place.
+
 ## 0.4.0 (2026-12-28)
 
 ### For the agent that updates

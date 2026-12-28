@@ -1,11 +1,12 @@
+import { quietly, thrownBy } from '../../browser/use-cases/why.ts';
 import { isWebAddress } from '../../shared/domain/address.ts';
-import { fault } from '../../shared/domain/fault.ts';
 import { openPage, watch } from '../../browser/use-cases/watch.ts';
 import { refusalOf, refused } from '../../browser/domain/answer.ts';
 import type { Tab } from '../../browser/ports/browser.ts';
 import { known, withTab, type Command } from '../../browser/use-cases/command.ts';
 import { fileName } from '../../shared/domain/names.ts';
-import { done, failed, firstLine, hush, isRefusal, refuse, UNSAID, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
+import { fault } from '../../shared/domain/fault.ts';
+import { done, failed, firstLine, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { asItIs, safe, safeHtml, safeJson, safeText, safeUrl, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import { isSignInUrl } from '../../shared/domain/signin.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
@@ -60,7 +61,7 @@ export async function look(command: Command & { results: Results }, name: string
   const asked = { command: 'look', profile: name, url: quiet ? sitesOnly(address) : safeUrl(address), click: quiet ? clicks.length : clicks, reads: quiet ? reads.length : reads };
   const leave = () => folder.write('result.json', safeJson({ asked, got, missing: quiet ? missing.map(sitesOnly) : missing }));
 
-  const result = await withTab(command, name, 'look', options.wait, async (tab): Promise<Safe | Refusal> => {
+  let result = await withTab(command, name, 'look', options.wait, async (tab): Promise<Safe | Refusal> => {
     const seen = watch(tab);
     const hold = clicks.length ? await holdOf(tab, reads) : null;
     try {
@@ -97,14 +98,17 @@ export async function look(command: Command & { results: Results }, name: string
       await hold?.stop();
     }
   }).catch(async (e: unknown) => {
-    const why = quiet ? UNSAID : safeText(firstLine(e));
+    const why = await thrownBy(command, e);
     missing.unshift(why);
     await leave();
     command.say(safe`written: ${folder.path}`);
     throw fault(why);
   });
 
-  if (isRefusal(result)) missing.unshift(quiet ? hush(result).why : result.why);
+  if (isRefusal(result)) {
+    result = await quietly(command, result);
+    missing.unshift(result.why);
+  }
   await leave();
   const err = [safe`written: ${folder.path}`];
   return isRefusal(result) ? failed(result, [], err) : done([result], err);

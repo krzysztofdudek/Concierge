@@ -66,8 +66,14 @@ export const simulatedProfiles = (computer: Computer, pid: number): Profiles => 
       const profile = computer.profiles.get(name)!;
       computer.profiles.delete(name);
       computer.aside.push({ name, profile });
+      computer.why.delete(name);
       wrote('set aside', name);
       return profile.link ?? null;
+    },
+    async keepWhy(name, _at, reason) {
+      await computer.gate(pid, 'why');
+      computer.why.set(name, [...(computer.why.get(name) ?? []), String(reason)].slice(-20));
+      return `${computer.home}/.oma/concierge/data/local/why/${name}/${computer.why.get(name)!.length}.txt`;
     },
     async leftovers() {
       await computer.gate(pid);

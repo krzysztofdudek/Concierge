@@ -14,11 +14,11 @@ export function refusalOf(status: number, header: string | null, address: string
 
 /** What a page that was opened ended in: nothing when it is fine, else signed out or refused. */
 export function judge(asked: string, final: string, status: number | null, header: string | null = null): Refusal | null {
-  const signedOut = (why: Safe): Refusal => ({ ...refuse('signed-out', why), hushed: safe`signed out of ${sitesOnly(asked)}: sign in again` });
+  const signedOut = (why: Safe, said = safe`signed out of ${sitesOnly(asked)}: sign in again`): Refusal => ({ ...refuse('signed-out', why), hushed: said });
   if (isSignInUrl(final) && !isSignInUrl(asked)) return signedOut(safe`signed out: ${asked} leads to the sign-in page ${final}`);
   const refusal = status === null ? null : refusalOf(status, header, final);
   if (!refusal) return null;
-  if (isSignInUrl(final) && refusal === '401') return signedOut(safe`signed out: ${final} answered 401`);
+  if (isSignInUrl(final) && refusal === '401') return signedOut(safe`signed out: ${final} answered 401`, safe`signed out of ${sitesOnly(asked)} (401): sign in again`);
   return refused(refusal, final);
 }
 

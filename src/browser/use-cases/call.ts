@@ -15,6 +15,8 @@ export type CallOptions = { like?: string; page?: string; method?: string; heade
 
 /** Headers of a page that were kept, for the one origin the page sent them to. */
 export type Kept = { origin: string; headers: Record<string, string>; cookies: boolean;
+  /** The origin the page was led on to, when it sent them from another than its address names. */
+  led?: string;
   /** What the page itself said of where it asked from and in which language, for a question with no page. */
   as?: Record<string, string> };
 
@@ -59,12 +61,13 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
   const { tab, seen, sent, pace, fence, sending, came, keeping, changes, quiet, forbidden = { inARow: 0 } } = calls;
   const verb = method.toUpperCase();
   const own = verb === 'GET' || verb === 'HEAD';
-  if (!own && reads !== true && !changes) return ends(refuse('failed', safe`call only reads: ${verb} needs reads: true, which says that it changes nothing`));
+  if (!own && reads !== true && !changes) return ends(told('failed', safe`call only reads: ${verb} needs reads: true, which says that it changes nothing`));
   if (page !== undefined && (!like || !keeping)) return fails(safe`page goes with like: the part of an address whose headers the page sends`);
   const address = new URL(url, page ?? tab.address()).href;
   if (!isWebAddress(address)) return ends(noWebAddress(address));
   if (page !== undefined && !isWebAddress(page)) return ends(noWebAddress(page));
-  if (take !== undefined && !(Array.isArray(take) && take.every((one) => one === 403 || one === 404))) return fails(safe`take is for 403 and 404 alone`);
+  const mayTake = (one: number) => one === 403 || one === 404 || (one === 401 && to !== undefined);
+  if (take !== undefined && !(Array.isArray(take) && take.every(mayTake))) return fails(safe`take is for 403 and 404, and for 401 only from a second host that to names`);
   if (as !== undefined && as !== 'bytes') return fails(safe`as can only be 'bytes'`);
   // Only what the script writes into `to`: never a site taken from the page, from an answer or from what was kept.
   const named = to === undefined ? null : namedSite(to);
@@ -93,7 +96,8 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
     return { answer, kept: fence?.since(held) };
   }
 
-  function judged({ answer, kept }: Awaited<ReturnType<typeof send>>): Reply | Unanswered {
+  /** `from` is the site whose page sent the copied headers. */
+  function judged({ answer, kept }: Awaited<ReturnType<typeof send>>, from?: string, led?: string): Reply | Unanswered {
     if ('no' in answer) return ends(answer.no);
     if (!answer.came && kept) return ends(kept);
     if (!answer.came) return fails(safe`${address} could not be asked: ${answer.why}`, safe`a question could not be asked: ${sitesOnly(address)}`);
@@ -101,7 +105,9 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
     const no = refusalOf(answer.status, challenge, answer.address);
     if (isSignInUrl(answer.address) && !isSignInUrl(address)) return ends({ ...refuse('signed-out', safe`signed out: ${address} leads to the sign-in page ${answer.address}`), hushed: safe`signed out of ${sitesOnly(address)}: sign in again` });
     // A captcha or a challenge is about the whole site, whatever status it comes with.
-    const taken = !!take?.includes(answer.status) && !refusalOf(200, challenge, answer.address);
+    // A 401 is about the sign-in: only a host beside the page's own may know it for some of its files and not for others.
+    const second = (one: string) => !!named?.(one) && new URL(one).origin !== from && new URL(one).origin !== led && new URL(one).origin !== new URL(page ?? tab.address()).origin;
+    const taken = !!take?.includes(answer.status) && !refusalOf(200, challenge, answer.address) && (answer.status !== 401 || (second(address) && second(answer.address)));
     if (no && !taken) return ends(refused(no, address));
     forbidden.inARow = answer.status === 403 ? forbidden.inARow + 1 : 0;
     if (forbidden.inARow >= MOST_FORBIDDEN) return ends(refused(`403 ${MOST_FORBIDDEN} times in a row`, address));
@@ -130,10 +136,11 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
     const include = credentials === 'include' || (had.cookies && had.origin === target);
     return send(() => tab.direct({ address, method: verb, headers: all, ...content, ...binary, mayCarry: mayCarry(had.origin), credentials: include ? 'include' : 'same-origin' }), false);
   }
-  function keptFrom(from: string, all: Record<string, string>): Kept {
+  function keptFrom(from: string, all: Record<string, string>, stood?: string): Kept {
+    const led = stood !== undefined && isWebAddress(stood) && new URL(stood).origin !== new URL(page!).origin ? new URL(stood).origin : undefined;
     const said = Object.entries(all).filter(([name]) => /^(origin|referer|accept-language)$/i.test(name))
       .map(([name, value]) => [name.toLowerCase(), quiet && /^referer$/i.test(name) && URL.canParse(value) ? `${new URL(value).origin}/` : value]);
-    return { origin: new URL(from).origin, headers: copyable(all), cookies: !!all.cookie, ...(said.length ? { as: Object.fromEntries(said) } : {}) };
+    return { origin: new URL(from).origin, headers: copyable(all), cookies: !!all.cookie, ...(led ? { led } : {}), ...(said.length ? { as: Object.fromEntries(said) } : {}) };
   }
 
   if (page !== undefined) {
@@ -147,7 +154,7 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
       const { answer } = got;
       const spent = !('no' in answer) && answer.came && (answer.status === 401 || (answer.status === 403 && !!take?.includes(403) && !answer.headers['cf-mitigated']));
       const stale = spent && !keeping!.opened.has(key);
-      if (!stale) return judged(got);
+      if (!stale) return judged(got, had.origin, had.led);
       await keeping!.set(key, null);
     }
     const fits = (one: string) => { const origin = new URL(one).origin; return origin === target || (isNamed && sameSite(one, page)); };
@@ -156,9 +163,9 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
     keeping!.opened.add(key);
     const from = source([...said].reverse(), page);
     if (!from) return elsewhere();
-    const fresh = keptFrom(from.address, from.headers);
+    const fresh = keptFrom(from.address, from.headers, from.led);
     await keeping!.set(key, fresh);
-    return judged(await direct(fresh, page));
+    return judged(await direct(fresh, page), fresh.origin, fresh.led);
   }
 
   if (like) {
@@ -171,7 +178,7 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
     const got = await send(() => tab.ask({ address, method: verb, headers: { ...had.headers, ...sends }, ...content, ...binary, mayCarry: mayCarry(had.origin), credentials: how }), true);
     // A site of `to` may let no page ask it. What only reads is then asked by the browser itself.
     const unasked = !('no' in got.answer) && !got.answer.came && !!got.answer.unallowed && !got.kept && isNamed && had.origin !== target && (own || !changes);
-    return judged(unasked ? await direct(had, tab.address()) : got);
+    return judged(unasked ? await direct(had, tab.address()) : got, had.origin);
   }
   return judged(await send(() => tab.ask({ address, method: verb, headers: sends, ...content, ...binary, credentials: credentials ?? 'same-origin' }), true));
 }

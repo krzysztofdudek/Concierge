@@ -13,6 +13,8 @@ const USAGE = `node sim/main.ts demo [--window] serves a made-up website for con
 node sim/main.ts save <folder>  keeps what this version writes down, under test/saved-worlds/<version> at a release`;
 const PROGRAM = 'bin/concierge.mjs';
 const PROFILE = 'demo';
+/** Ends the browser of a home once this process is gone, also when it is killed and can end nothing itself. */
+const LEFTOVERS = 'test/tools/leftovers.mjs';
 /** Long enough to see one command wait for another. */
 const SLOW_MS = 700;
 
@@ -25,6 +27,9 @@ async function ownHome(slowMs: number) {
     mkdirSync(join(home, 'program'));
     symlinkSync(usual, join(home, 'program', 'browsers'));
   }
+  const watcher = spawn(process.execPath, [LEFTOVERS, home], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, NODE_OPTIONS: '', WATCHED: '' } });
+  watcher.unref();
+  (watcher.stdin as unknown as { unref(): void }).unref();
   const env = { ...process.env, CONCIERGE_HOME: home };
   const server = await serve(village, { slow: () => later(slowMs) });
   const concierge = (...args: string[]) => new Promise<{ status: number | null; stderr: string }>((done) => {

@@ -1,3 +1,5 @@
+import type { Safe } from '../../shared/domain/secrets.ts';
+
 export type Profiles = {
   list(): Promise<string[]>;
   /** Makes it, when it is not there yet, closed to others and left out by backup programs. Says what of that could not be done. */
@@ -25,4 +27,6 @@ export type Profiles = {
   erase(name: string): Promise<string | null>;
   /** Takes its member out of the configuration and leaves the rest as it was. */
   dropSettings(name: string): Promise<void>;
+  /** Keeps the whole reason of a failure for this computer alone, the last twenty of a profile, and says where. `setAside` takes them away. */
+  keepWhy(name: string, at: number, reason: Safe): Promise<string>;
 };
