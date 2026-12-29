@@ -152,6 +152,10 @@ function ordinaryAgent(): string {
   return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
+// Each puts something on the screen of the person by itself; the reasons stand in docs/architecture.md.
+// Chromium reads only the last --disable-features, so all of them go into one.
+const OFF = ['DestroyProfileOnBrowserClose', 'OmniboxEverywhere', 'Glic', 'Dictation', 'MemoryBanks', 'HardwareMediaKeyHandling', 'Translate'];
+
 const originOf = (address: string): string | null => (URL.canParse(address) ? new URL(address).origin : null);
 const firstLine = (e: unknown): string => String((e as Error).message).split('\n')[0] ?? '';
 const DULL = new Set(['image', 'stylesheet', 'font', 'script', 'media', 'manifest']);
@@ -275,8 +279,9 @@ export function chromiumBrowser({ home, browsers, clock, env: given, quietMs = 5
         ...(language ? [`--accept-lang=${language}`] : []),
         // Without it Chromium drops session cookies when it ends.
         '--restore-last-session',
-        // A Mac otherwise unloads the profile with its last window: the session cookies of a sign-in go, and nothing can attach.
-        '--disable-features=DestroyProfileOnBrowserClose',
+        // DestroyProfileOnBrowserClose: a Mac otherwise unloads the profile with its last window, the session cookies of a
+        // sign-in go, and nothing can attach.
+        `--disable-features=${OFF.join(',')}`,
         KEYRING,
         ...(window ? ['about:blank'] : ['--headless', '--no-startup-window']),
         // Outside a Mac, Chromium quits with its last window; this keeps the process, as a Mac does by itself.
