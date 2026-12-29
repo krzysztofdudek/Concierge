@@ -5,6 +5,7 @@
 //                                           the shipped program, and the law over every file
 //   … --jobs <n>                            on fewer cores, when others need the machine
 //   … --on                                  the rest too, when what failed the last time fails again
+//   … --browser-here                        on a Mac, the tests that start a browser too
 // What failed the last time runs first. The last line, REPORT, says what was real; copy it as it stands.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -53,10 +54,13 @@ const TIMES = join(tmpdir(), `test-times-${createHash('sha256').update(root).dig
 const { ms: known = {}, red = [] } = (() => { try { return JSON.parse(readFileSync(TIMES, 'utf8')); } catch { return {}; } })();
 const found = (pattern) => globSync(pattern, { cwd: root }).filter((file) => !only.length || only.includes(file)).sort();
 const [memory, contracts, whole] = [FILES.memory, FILES.contracts, FILES.whole].map(found);
-/** The contracts are the only tests that a run leaves out by name, so they run apart from the others. */
+// A person works on a Mac, and a browser that starts there can show on their screen. Linux runs these.
+const noBrowser = process.platform === 'darwin' && !given.includes('--browser-here');
+const BROWSER = '--test-skip-pattern=/^real (browser|program|demo|run):/';
+/** A run leaves tests out by name, so the contracts run apart from the others. */
 const groups = [
-  { files: contracts, args: quick ? ['--test-skip-pattern=/^real /'] : [] },
-  { files: [...memory, ...quick ? [] : whole], args: [] },
+  { files: contracts, args: [...quick ? ['--test-skip-pattern=/^real /'] : [], ...noBrowser ? [BROWSER] : []] },
+  { files: [...memory, ...quick ? [] : whole], args: noBrowser ? [BROWSER] : [] },
 ];
 
 const files = groups.flatMap((group) => group.files);
@@ -165,5 +169,6 @@ const faults = [
   ...done.flatMap(({ left, files: those }) => left.map((one) => `a program was left running by ${those.join(', ')}: ${one}`)),
 ].filter(Boolean);
 for (const fault of faults) console.log(`FAULT ${fault}`);
-console.log(`REPORT Real: ${real.join(', ') || 'nothing'}. ${tests.length} tests, ${failed.length} failed, ${skipped.length} skipped${notRun.length ? `, ${notRun.length} files not run` : ''}, ${seconds(wall)}, ${seconds(busy)} of processor time${programs ? ' without the programs' : ''}`);
+if (noBrowser && !quick) console.log('LEFT OUT on this Mac: every test of the real browser, the real program, the demo and a killed run, for they start a browser. Linux runs them; --browser-here runs them here.');
+console.log(`REPORT Real: ${real.join(', ') || 'nothing'}. ${tests.length} tests, ${failed.length} failed, ${skipped.length} skipped${notRun.length ? `, ${notRun.length} files not run` : ''}, ${seconds(wall)}, ${seconds(busy)} of processor time${programs ? ' without the programs' : ''}${noBrowser && !quick ? '. No browser: left out on this Mac' : ''}`);
 process.exitCode = failed.length || broken.length || law.status !== 0 || faults.length ? 1 : 0;

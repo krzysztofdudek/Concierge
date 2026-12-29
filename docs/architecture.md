@@ -56,6 +56,12 @@ The real browser is started as a process with an environment made by `shared/dom
 | `--user-agent`, without a window only | the one of an ordinary desktop Chrome of the version at hand on this system, where Chromium would say that it has no window |
 | `--accept-lang`, and `LANGUAGE` on Linux | only with `"language"` in `config.json` |
 | `--restore-last-session`, `--disable-features=DestroyProfileOnBrowserClose` | the browser outlives its command, and a sign-in of the session outlives the browser |
+| the same `--disable-features`: `OmniboxEverywhere` | it puts a magnifier into the menu bar of a Mac, without a window too, and has a hotkey of the whole system and a setting to start with the computer |
+| `Glic` | the assistant of Chrome: a second icon in the menu bar, and a hotkey of the whole system |
+| `Dictation` | a hotkey of the whole system, held to speak |
+| `MemoryBanks` | a hotkey that opens a search of its own |
+| `HardwareMediaKeyHandling` | a page that plays sound would take the media keys of the computer and show itself among what is playing |
+| `Translate` | a bubble that offers to translate a page, by itself |
 | `--use-mock-keychain` on a Mac, `--password-store=basic` else | no keyring of the computer is asked |
 | `--headless`, `--no-startup-window`, or `about:blank` | without a window, or with one |
 | `--keep-alive-for-test`, with a window outside a Mac | the process stays when the last window is closed |
@@ -171,6 +177,6 @@ A command that is killed loses its ports at once and its process counts as dead;
 
 ## Tests
 
-As the skill says, by its table "Where a test belongs": behaviour in a world, one contract for both sides of each port, a few whole runs of the shipped program. The clock, the results and the small ports have their contract too. The skill holds but for one thing: nobody plants faults on purpose. So `planted.mjs`, its list and `proved.mjs` are not taken over. Two runs open windows, one in the browser's contract and one of the whole program: only where `CONCIERGE_VIRTUAL_SCREEN` says that the screen is nobody's, else it is printed as skipped. Then a change is tried live on a real computer.
+As the skill says, by its table "Where a test belongs": behaviour in a world, one contract for both sides of each port, a few whole runs of the shipped program. The clock, the results and the small ports have their contract too. The skill holds but for one thing: nobody plants faults on purpose. So `planted.mjs`, its list and `proved.mjs` are not taken over. Two runs open windows, one in the browser's contract and one of the whole program: only where `CONCIERGE_VIRTUAL_SCREEN` says that the screen is nobody's, else it is printed as skipped. On a Mac a run leaves out, by name, every test of the real browser, the real program, the demo and a killed run, and says so; `--browser-here` runs them. Linux runs them all. Then a change is tried live on a real computer.
 
 A browser lives on when its starter ends, so a test run or a demo that is killed would leave one. Each has a small watcher, `test/tools/leftovers.mjs`, in a session of its own, that holds a pipe to it. When the pipe closes, however that came, it ends every browser whose profile lies below the run's folder, and by process id and time of start what the run wrote down, and removes the folder. The product knows nothing of it.

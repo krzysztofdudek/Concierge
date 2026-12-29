@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
@@ -589,6 +590,22 @@ test('real browser: a start is written down at once, so one that is cut can be f
   assert.equal(await browser.end('cut'), true);
   assert.equal(await starting, false);
   assert.equal(lives(pid), false);
+});
+
+test('real browser: what would put something of its own on the screen is switched off, also with a profile that has it set', async (t) => {
+  const home = scratch(t);
+  const folder = profileIn(home, 'p');
+  writeFileSync(join(folder, 'Local State'), JSON.stringify({ omnibox_everywhere: { background_mode: true, launch_on_startup: true } }));
+  const browser = chromiumBrowser(options(home));
+  t.after(() => browser.end('p'));
+  assert.equal(await browser.start('p', false, () => {}), true);
+  const { pid } = JSON.parse(readFileSync(join(folder, 'concierge.json'), 'utf8')) as { pid: number };
+  const command = execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+  // Chromium reads only the last of these switches.
+  const lists = [...command.matchAll(/ --disable-features=(\S+)/g)];
+  assert.equal(lists.length, 1);
+  const off = lists[0]![1]!.split(',');
+  for (const name of ['OmniboxEverywhere', 'Glic', 'Dictation', 'MemoryBanks', 'HardwareMediaKeyHandling', 'Translate']) assert.ok(off.includes(name), name);
 });
 
 test('real browser: a state file that is empty or half is read as none, and the browser that runs is not lost', async (t) => {

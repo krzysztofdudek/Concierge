@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.2 (2026-12-29)
+
+### For the agent that updates
+- **Why:** A browser and a `concierge serve` that were started before the update run the old code, and the two icons stay in the menu bar until the browser starts anew.
+- **Do:** Run `concierge close --all`. Stop `concierge serve` and start it again.
+- **Only when:** A browser of Concierge or `concierge serve` was running on this computer during the update.
+- **Restarts:** The browsers and `concierge serve`. The browsers keep their sign-ins. A command that was running through either ends and has to be asked again.
+- **Check:** `concierge status` begins with `concierge 0.4.2`, and with computers in `config.json` says that `serve` runs.
+
+### Fixed
+
+- On a Mac, each browser of Concierge put two icons into the menu bar, also without a window.
+
 ## 0.4.1 (2026-12-28)
 
 ### For the agent that updates
