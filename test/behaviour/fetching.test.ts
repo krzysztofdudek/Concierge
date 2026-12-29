@@ -11,9 +11,9 @@ type Answer = { status: number; ok: boolean; bytes?: Uint8Array; text?: string; 
 type Tools = { call(address: string, options?: object): Promise<Answer>; page: { goto(address: string): Promise<unknown> }; log(line: unknown): void };
 
 /** Runs `body` as a learned script and gives the finished command. */
-async function script(world: World, body: (tools: Tools) => unknown, { to = [] as string[], argv = [] as string[] } = {}) {
+async function script(world: World, body: (tools: Tools) => unknown, { to = [] as string[], argv = [] as string[], far = [] as string[] } = {}) {
   world.learn('job', (tools) => body(tools as unknown as Tools), { to });
-  return world.run('run', 'home', 'job', ...argv);
+  return world.run('run', ...far, 'home', 'job', ...argv);
 }
 const world = (profiles?: string[]) => openWorld({ description: village, ...(profiles ? { profiles } : {}) });
 const reachedAt = (made: World, address: string) => made.computer.reached.filter((one) => one.address === address);
@@ -190,7 +190,7 @@ test('kept headers that run into a 403 which the script takes open the page once
 test('from another computer to leads no nearer to this one than any address', async () => {
   const made = await world();
   made.computer.names.set('files.hollowmere.example', ['127.0.0.1']);
-  const ran = await script(made, async ({ call }) => { await call(`${FILES}/x`, { ...KEYED, to: FILES }); }, { to: [FILES], argv: ['--asked-from-far', 'home', '--out', 'far'] });
+  const ran = await script(made, async ({ call }) => { await call(`${FILES}/x`, { ...KEYED, to: FILES }); }, { to: [FILES], argv: ['--out', 'far'], far: ['--asked-from-far', 'home'] });
   assert.equal(ran.code, 2, ran.err);
   assert.deepEqual(reachedAt(made, `${FILES}/x`), []);
 });

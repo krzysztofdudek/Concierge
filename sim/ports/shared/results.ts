@@ -10,12 +10,14 @@ export const simulatedResults = (computer: Computer, pid: number): Results => ({
     const files = computer.results.get(path) ?? new Map();
     computer.results.set(path, files);
     computer.folders.push({ pid, path });
+    const wrote = new Set<string>();
     return {
       path,
       async write(name, data) {
         if (!isPlainName(name)) throw fault(`"${name}" is not a plain file name`);
         await computer.gate(pid, 'write');
         files.set(name, data);
+        wrote.add(name);
         return `${path}/${name}`;
       },
       async names() {
@@ -26,6 +28,11 @@ export const simulatedResults = (computer: Computer, pid: number): Results => ({
         await computer.gate(pid);
         const data = computer.results.get(path)?.get(name);
         return data === undefined ? null : typeof data === 'string' ? data : new TextDecoder().decode(data);
+      },
+      async takeBack() {
+        await computer.gate(pid);
+        for (const name of wrote) computer.results.get(path)?.delete(name);
+        wrote.clear();
       },
       async remove() {
         await computer.gate(pid);

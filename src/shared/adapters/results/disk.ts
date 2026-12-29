@@ -25,6 +25,7 @@ export const diskResults = (home: string, clock: Clock): Results => ({
     const all = join(home, 'data', 'results');
     const path = out ? resolve(out) : await unused(join(all, `${stamp} ${folderLabel(label)}`), all);
     await mkdir(path, { recursive: true, mode: 0o700 });
+    const wrote = new Set<string>();
     return {
       path,
       async write(name, data) {
@@ -39,6 +40,7 @@ export const diskResults = (home: string, clock: Clock): Results => ({
           await rm(aside, { force: true });
           throw e;
         }
+        wrote.add(file);
         return file;
       },
       async names() {
@@ -50,6 +52,10 @@ export const diskResults = (home: string, clock: Clock): Results => ({
           if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
           throw e;
         }
+      },
+      async takeBack() {
+        for (const file of wrote) await rm(file, { force: true });
+        wrote.clear();
       },
       async remove() {
         await rm(path, { recursive: true, force: true, maxRetries: 5 });

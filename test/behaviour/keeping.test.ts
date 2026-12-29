@@ -90,7 +90,7 @@ test('a question with no page keeps the pace, the limit of requests and the fenc
   // The made-up name leads to this computer from now on.
   world.computer.names.set(new URL(village.origin).hostname, ['127.0.0.1']);
   const before = world.computer.reached.length;
-  const far = await world.run('run', 'home', 'often', '--asked-from-far', 'home', '--out', 'far');
+  const far = await world.run('run', '--asked-from-far', 'home', 'home', 'often', '--out', 'far');
   assert.equal(far.code, 2, far.err);
   assert.equal(world.computer.reached.length, before);
 });

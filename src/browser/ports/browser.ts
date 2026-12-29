@@ -8,6 +8,8 @@ export type Heard = {
   dull: boolean;
   /** The tab, or a window it opened, goes to another address. */
   navigation: boolean;
+  /** With `only`: it is asked by, or loads, a frame of another site, which a command names nothing of. */
+  foreign: boolean;
   /** The address that was asked before any redirect. */
   first: string;
   /** The origin of the page that asked; null for a worker. */
@@ -29,9 +31,14 @@ export type Ask = { address: string; method: string; headers: Record<string, str
    * Whether the headers go to the address of a redirect too. `direct` without it sends them only to the origin asked
    * first; `ask` without it leaves a redirect to the page.
    */
-  mayCarry?(address: string): boolean };
+  mayCarry?(address: string): boolean;
+  /** No step of the question, the first or one of a redirect, goes where this says no. */
+  mayGo?(address: string): boolean };
 
 export type Answer = { status: number; address: string; headers: Record<string, string>; text: string; bytes?: Uint8Array };
+
+/** The only addresses that the pages of a tab go to; `kept` hears of one that was kept back. */
+export type Only = { opens(address: string): boolean; kept(address: string): void };
 
 export type Came<T> = ({ came: true } & T) | { came: false; why: string };
 
@@ -47,7 +54,8 @@ export type Tab = {
   leaveWith(request: Heard): Promise<Record<string, string>>;
   address(): string;
   title(): Promise<string>;
-  text(): Promise<{ text: string; missing: string[] }>;
+  /** `others` says that the text of a frame of another site was left out. */
+  text(): Promise<{ text: string; missing: string[]; others: boolean }>;
   html(): Promise<string>;
   picture(): Promise<Uint8Array>;
   asksPassword(): Promise<boolean>;
@@ -74,8 +82,11 @@ export type Tab = {
   /**
    * From here on nothing of this tab, its frames, windows and workers goes to an address that `allows` refuses,
    * redirects and files included. `kept` hears of what was kept back; `page` says that a page or a frame was to go there.
+   * With `only`, the tab and its windows themselves go nowhere else, nor do `file` and `direct`, nor does a frame that a
+   * click leads away. A frame that the page brings along stays, and what it asks for is not held by it; `text`, `links`
+   * and `picture` leave out what it shows, and `Heard.foreign` marks what it asks.
    */
-  guard(allows: (address: string) => Promise<boolean>, kept: (address: string, page: boolean) => void): Promise<void>;
+  guard(allows: (address: string) => Promise<boolean>, kept: (address: string, page: boolean) => void, only?: Only): Promise<void>;
   /** The page as a script of the person gets it. */
   scriptPage(): unknown;
   /** Resolves once the tab is no more: closed, its window closed, or the browser gone. */

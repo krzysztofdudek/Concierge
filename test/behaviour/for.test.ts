@@ -21,16 +21,16 @@ async function refusedWith(world: World, argv: string[], why: RegExp) {
 
 test('with --asked-from-far a command takes only the profiles it names, and only what reads and browses', async () => {
   const world = await open();
-  assert.equal((await world.run('look', 'garden', at('/'), ...FOR, '--out', 'sent')).code, 0);
+  assert.equal((await world.run('look', ...FOR, 'garden', at('/'), '--out', 'sent')).code, 0);
   assert.ok(world.files('sent')['page.txt']);
-  await refusedWith(world, ['look', 'home', at('/'), ...FOR], /may not use the profile "home"; it may use: garden/);
-  await refusedWith(world, ['look', at('/'), '--asked-from-far=garden,work'], /name the profile; this computer may use: garden, work/);
+  await refusedWith(world, ['look', ...FOR, 'home', at('/')], /may not use the profile "home"; it may use: garden/);
+  await refusedWith(world, ['look', '--asked-from-far', 'garden,work', at('/')], /name the profile; this computer may use: garden, work/);
   for (const command of [['sign-in', 'garden', at('/')], ['close', 'garden'], ['forget', 'garden', '--yes'], ['profiles'], ['turns', 'garden'], ['status']]) {
-    await refusedWith(world, [...command, ...FOR], /only on the computer with the browser|takes no|wrong/);
+    await refusedWith(world, [command[0]!, ...FOR, ...command.slice(1)], /only on the computer with the browser|takes no|wrong/);
   }
-  await refusedWith(world, ['look', 'garden', at('/search'), '--click', 'Search', '--reads', '/api/search', ...FOR], /--reads is not for another computer/);
-  await refusedWith(world, ['run', 'garden', 'any', '--reads=/api', ...FOR], /--reads is not for another computer/);
-  await refusedWith(world, ['look', 'garden', at('/'), ...FOR, '--asked-from-far', 'home'], /--asked-from-far takes the profiles, once/);
+  await refusedWith(world, ['look', ...FOR, 'garden', at('/search'), '--click', 'Search', '--reads', '/api/search'], /--reads is not for another computer/);
+  await refusedWith(world, ['run', ...FOR, 'garden', 'any', '--reads=/api'], /--reads is not for another computer/);
+  await refusedWith(world, ['look', ...FOR, 'garden', at('/'), '--asked-from-far', 'home'], /--asked-from-far is for "serve" alone/);
 });
 
 test('with --asked-from-far a script is a plain name in the folder of the profile, and no link leads out of it', async () => {
@@ -38,12 +38,12 @@ test('with --asked-from-far a script is a plain name in the folder of the profil
   let ran = 0;
   world.learn('any', () => { ran++; });
   world.learn('away', () => { ran++; }, { outside: true });
-  for (const script of ['../any', '/made-up/any', '..', 'any/../any', 'a\\b']) await refusedWith(world, ['run', 'garden', script, ...FOR], /by its name alone/);
-  await refusedWith(world, ['run', 'garden', 'away', ...FOR], /leads out of the folder/);
+  for (const script of ['../any', '/made-up/any', '..', 'any/../any', 'a\\b']) await refusedWith(world, ['run', ...FOR, 'garden', script], /by its name alone/);
+  await refusedWith(world, ['run', ...FOR, 'garden', 'away'], /leads out of the folder/);
   assert.equal(ran, 0);
-  assert.doesNotMatch((await world.run('scripts', 'garden', ...FOR)).out, /away/);
+  assert.doesNotMatch((await world.run('scripts', ...FOR, 'garden')).out, /away/);
   assert.match((await world.run('scripts', 'garden')).out, /away/);
-  assert.equal((await world.run('run', 'garden', 'any', ...FOR)).code, 0);
+  assert.equal((await world.run('run', ...FOR, 'garden', 'any')).code, 0);
   assert.equal((await world.run('run', 'garden', 'away')).code, 0);
 });
 
@@ -57,14 +57,14 @@ test('with --asked-from-far no address of this computer is asked for, on the com
   const world = await open();
   world.learn('any', () => {});
   for (const address of ['http://localhost/notes', 'http://127.0.0.1:8080/', 'http://[::1]/']) {
-    await refusedWith(world, ['look', 'garden', address, ...FOR], /is an address of the computer with the browser/);
-    await refusedWith(world, ['ask', 'garden', at('/'), address, ...FOR], /is an address of the computer with the browser/);
-    await refusedWith(world, ['run', 'garden', 'any', '--from', address, ...FOR], /is an address of the computer with the browser/);
+    await refusedWith(world, ['look', ...FOR, 'garden', address], /is an address of the computer with the browser/);
+    await refusedWith(world, ['ask', ...FOR, 'garden', at('/'), address], /is an address of the computer with the browser/);
+    await refusedWith(world, ['run', ...FOR, 'garden', 'any', '--from', address], /is an address of the computer with the browser/);
   }
-  await refusedWith(world, ['run', 'garden', 'any', '--from=localhost:9', ...FOR], /is an address of the computer with the browser/);
-  await refusedWith(world, ['run', 'garden', 'any', '--from', 'file:///made-up/notes.txt', ...FOR], /no web address/);
-  await refusedWith(world, ['look', 'garden', 'http://home.hollowmere.example/notes', ...FOR], /is an address of the computer with the browser/);
-  await refusedWith(world, ['look', 'garden', 'http://198.51.100.7/notes', ...FOR], /is an address of the computer with the browser/);
+  await refusedWith(world, ['run', ...FOR, 'garden', 'any', '--from=localhost:9'], /is an address of the computer with the browser/);
+  await refusedWith(world, ['run', ...FOR, 'garden', 'any', '--from', 'file:///made-up/notes.txt'], /no web address/);
+  await refusedWith(world, ['look', ...FOR, 'garden', 'http://home.hollowmere.example/notes'], /is an address of the computer with the browser/);
+  await refusedWith(world, ['look', ...FOR, 'garden', 'http://198.51.100.7/notes'], /is an address of the computer with the browser/);
   assert.deepEqual(here(world), []);
   assert.equal((await world.run('look', 'garden', 'http://home.hollowmere.example/notes')).code, 0, 'the person may');
 });
@@ -72,13 +72,13 @@ test('with --asked-from-far no address of this computer is asked for, on the com
 test('with --asked-from-far a page that leads to this computer ends the command, by a link, a redirect or a script', async () => {
   const world = await open();
   for (const link of ['By name', 'By number', 'Sent on']) {
-    await refusedWith(world, ['look', 'garden', at('/nearby'), '--click', link, ...FOR, '--out', link], /is an address of the computer/);
+    await refusedWith(world, ['look', ...FOR, 'garden', at('/nearby'), '--click', link, '--out', link], /is an address of the computer/);
     assert.match(json(world, link).missing[0], /is an address of the computer/);
   }
-  const listed = await world.run('requests', 'garden', at('/to-here'), ...FOR);
+  const listed = await world.run('requests', ...FOR, 'garden', at('/to-here'));
   assert.equal(listed.code, 2, listed.err);
   assert.doesNotMatch(listed.out, /"notes"/);
-  await refusedWith(world, ['ask', 'garden', at('/'), at('/to-here'), ...FOR], /is an address of the computer/);
+  await refusedWith(world, ['ask', ...FOR, 'garden', at('/'), at('/to-here')], /is an address of the computer/);
   world.learn('led', async (tools) => {
     const { page, save } = tools as unknown as Tools;
     await page.goto(at('/to-here')).catch(() => {});
@@ -90,16 +90,16 @@ test('with --asked-from-far a page that leads to this computer ends the command,
     await call('http://home.hollowmere.example/notes').catch(() => {});
     await call(at('/api/hours'));
   });
-  for (const script of ['led', 'calls']) await refusedWith(world, ['run', 'garden', script, ...FOR], /is an address of the computer/);
+  for (const script of ['led', 'calls']) await refusedWith(world, ['run', ...FOR, 'garden', script], /is an address of the computer/);
   assert.equal(world.computer.reached.filter((one) => one.address.includes('/api/hours')).length, 0);
   assert.deepEqual(here(world), []);
 });
 
 test('with --asked-from-far what a page only asks or links to on this computer is kept back, and the rest is read', async () => {
   const world = await open();
-  const quiet = await world.run('look', 'garden', at('/quiet'), ...FOR);
+  const quiet = await world.run('look', ...FOR, 'garden', at('/quiet'));
   assert.equal(quiet.code, 0, quiet.err);
-  const files = await world.run('look', 'garden', at('/nearby'), '--files', ...FOR, '--out', 'files');
+  const files = await world.run('look', ...FOR, 'garden', at('/nearby'), '--files', '--out', 'files');
   assert.equal(files.code, 0, files.err);
   assert.match(json(world, 'files').missing.join(), /copy\.txt: .*not come/);
   assert.deepEqual(here(world), []);
@@ -114,7 +114,7 @@ test('with --asked-from-far no address of a private network is asked for, by its
   for (const host of ['1681915903', '1686110208', '2887778305', '[2001:db8::1]', '[fec0::1]', 'fd.example']) assert.ok(!isHere(host), host);
   world.computer.names.set('router.hollowmere.example', ['fd12::1']);
   for (const host of ['3232235777', '[fd12::1]', 'router.hollowmere.example']) {
-    await refusedWith(world, ['look', 'garden', `http://${host}/`, ...FOR], /or of a private network/);
+    await refusedWith(world, ['look', ...FOR, 'garden', `http://${host}/`], /or of a private network/);
   }
   assert.equal(world.computer.reached.length, 0);
   assert.equal((await world.run('look', 'garden', 'http://router.hollowmere.example/notes')).code, 0, 'the person may');

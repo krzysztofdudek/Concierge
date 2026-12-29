@@ -4,17 +4,18 @@ export type Sends = { method: string; path: string; headers?: Record<string, str
 
 export type Element =
   | { text: string }
-  | { link: string; to: string; download?: boolean }
+  /** With `into`, the frame of that name is led there and the page stays. */
+  | { link: string; to: string; download?: boolean; into?: string }
   | { button: string; sends: Sends }
   | { password: string }
   | { hidden: string; value: string }
-  | { frame: string; shown: boolean }
+  | { frame: string; shown: boolean; name?: string }
   | { greets: { member: string; stranger: string } }
   /** Says what the page sees of the browser it is in. */
   | { seen: true };
 
-/** `late` is sent once the page has finished loading; `holds` is an address it waits for, which a real server never answers. */
-export type Page = { title: string; elements: Element[]; loads?: Sends[]; worker?: Sends[]; onScroll?: Sends[]; late?: Sends[]; holds?: string };
+/** A script of the page sends the tab on to `goes` once it has loaded. `late` is sent once the page has finished loading; `holds` is an address it waits for, which a real server never answers. */
+export type Page = { title: string; elements: Element[]; loads?: Sends[]; worker?: Sends[]; onScroll?: Sends[]; late?: Sends[]; holds?: string; goes?: string };
 
 export type Route =
   | { page: Page; signedInOnly?: boolean }
@@ -114,11 +115,11 @@ export const workerOf = (page: Page): string => (page.worker ?? []).map(fetchOf)
 export function render(page: Page, member: boolean, path = ''): string {
   const one = (element: Element): string => {
     if ('text' in element) return `<p>${element.text}</p>`;
-    if ('link' in element) return `<p><a href="${element.to}"${element.download ? ' download' : ''}>${element.link}</a></p>`;
+    if ('link' in element) return `<p><a href="${element.to}"${element.download ? ' download' : ''}${element.into ? ` target="${element.into}"` : ''}>${element.link}</a></p>`;
     if ('button' in element) return `<button onclick='${fetchOf(element.sends)}'>${element.button}</button>`;
     if ('password' in element) return `<form method="post" action="${element.password}"><input name="email" id="email"><input type="password" name="password" id="password"><input type="submit" value="Sign in"></form>`;
     if ('hidden' in element) return `<input type="hidden" name="${element.hidden}" value="${element.value}">`;
-    if ('frame' in element) return `<iframe src="${element.frame}"${element.shown ? '' : ' style="display:none"'}></iframe>`;
+    if ('frame' in element) return `<iframe src="${element.frame}"${element.name ? ` name="${element.name}"` : ''}${element.shown ? '' : ' style="display:none"'}></iframe>`;
     if ('seen' in element) return `<p id="seen"></p><script>document.getElementById('seen').textContent = 'automated: ' + navigator.webdriver + '; language: ' + navigator.language + '; agent: ' + navigator.userAgent</script>`;
     return `<p>${member ? element.greets.member : element.greets.stranger}</p>`;
   };
@@ -126,6 +127,7 @@ export function render(page: Page, member: boolean, path = ''): string {
     ...(page.loads ?? []).map(fetchOf),
     ...(page.late ? [`addEventListener("load", () => { ${page.late.map(fetchOf).join('; ')} })`] : []),
     ...(page.worker ? [`new Worker("/worker.js?of=${encodeURIComponent(path)}")`] : []),
+    ...(page.goes ? [`addEventListener("load", () => { location.href = ${JSON.stringify(page.goes)} })`] : []),
     ...(page.onScroll ? [`addEventListener("scroll", () => { ${page.onScroll.map(fetchOf).join('; ')} }, { once: true })`] : []),
   ];
   return `<!doctype html><title>${page.title}</title><body>${page.elements.map(one).join('\n')}${page.onScroll ? '<div style="height:3000px"></div>' : ''}${page.holds ? `<img src="${page.holds}">` : ''}<script>${scripts.join(';\n')}</script></body>`;

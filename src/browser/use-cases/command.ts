@@ -25,6 +25,10 @@ export type Command = {
   stopping?: boolean;
   /** Set when another computer asked for the command. */
   fence?: Fence;
+  /** Set once the fence refused the command at its end: what it had written does not go to whoever asked. */
+  barred?: boolean;
+  /** The only scripts that computer may run and see, where its `may` says so. */
+  mayRun?: readonly string[];
 };
 
 export const badName = (name: string): Refusal | null => isProfileName(name)
@@ -130,7 +134,9 @@ export async function withTab<T>(command: Command, name: string, what: string, w
     };
     const done = await work(tab, turn, beside);
     // Whatever the work made of it, a page that was kept back is why it did not come to what was asked.
-    const result = (command.fence?.refusal() as T | undefined) ?? done;
+    const fenced = command.fence?.refusal() ?? command.fence?.stands(tab.address());
+    if (fenced) command.barred = true;
+    const result = (fenced as T | null | undefined) ?? done;
     return isRefusal(result) ? (windowNote(result, session.window, name) as T) : result;
   } finally {
     if (tab) { await tab.close(); command.tabs.delete(tab); }

@@ -219,6 +219,24 @@ written: /home/you/.oma/concierge/data/results/2027-05-12 10.15.02 look-quotes.t
   ```
 
   `ssh` is the one word that the person types after `ssh`. `"command"` says where `concierge` lies there, when it is not in the usual places. A profile that is not in the list ends the command with 2, and the sentence names those that are.
+- **`may` says what a computer may ask,** when the profiles alone are too much.
+
+  ```json
+  { "computers": { "attic": { "ssh": "attic", "profiles": ["garden"],
+      "may": { "sites": ["https://garden.example", "https://*.files.example"],
+               "scripts": { "new-tools": ["days"], "read-list": [] } } } } }
+  ```
+
+  - `sites` are the only ones that `look`, `requests`, `check` and `ask` open from there, a redirect of the page itself and a second host included. What such a page loads for itself, its pictures and its own requests, goes as in any browser. A window belongs to the command by its whole chain of openers, also after they closed, and where that cannot be told it is held. A frame that a click leads off the sites is held as the page is. A frame of another site that the page brings along stays, but `look`, `requests` and `ask` name nothing of it: its text, its links, what it asked for, and in a picture what it shows are left out, and `missing` says so. When a page is refused at the end of a command, what the command had written does not go to the asking computer; `result.json` does. Without `sites` in `may` these four commands end with 2.
+  - `scripts` are the only ones that `run` starts and `scripts` lists, each with the names of the arguments that may be given from there. Any other argument ends with 2, before anything is started, and the message names those that may. A script opens what its author wrote; `sites` does not hold for it.
+  - A star stands for the subdomains of a host, as in `to` of `call`, and never alone.
+  - An address with a name or a password before its host is on no site. `--files` fetches from the sites alone, and names the other files as missing. A way that leads to a sign-in page on none of the sites ends with 3, and the page is not opened.
+  - `--out`, `--most` and `--wait` are flags of Concierge and no arguments of a script, so they go as ever.
+  - A `may` that cannot be read, or holds another name than these two, lets that computer ask nothing. So does an entry of a computer with a key other than `ssh`, `command`, `profiles` and `may`. The log of `serve` and `status` on both computers say why.
+  - While `config.json` cannot be read, nothing that another computer asks is done. A file that is just being saved gets a second look after a moment.
+  - A `serve` that was started before `may` came does not hand it over, so nothing it starts is done while `config.json` holds a `may`.
+  - Without `may` everything is as before: the profiles, reading alone, scripts by name.
+  - `status` on the asking computer says which commands, sites and scripts it may use.
 - **The computer with the browser connects.** `concierge serve` runs there as a service and holds one SSH connection to each computer it knows. The asking computer has no key to it, and nothing listens on the network. A connection that breaks or falls silent is made again. A `serve` that starts first ends the commands that an earlier one left running.
 - **One asking computer has one computer with a browser at a time,** the one that connected last. The other one says so once in its log, finishes what it was asked, and comes back after ten minutes.
 - **No program comes from another computer.** `run` takes only the name of a script that lies in that profile's folder on the computer with the browser, never a path.

@@ -138,7 +138,7 @@ test('plan only reads, run knows nothing of write.mjs, scripts marks it, and ano
   assert.equal(world.computer.reached.filter((one) => one.method === 'POST').length, 0);
   assert.equal((await world.run('run', 'eager')).code, 0);
   assert.match((await world.run('scripts')).out, /eager \(changes the page\)/);
-  const far = await world.run('write', 'home', 'eager', '--asked-from-far', 'home');
+  const far = await world.run('write', '--asked-from-far', 'home', 'home', 'eager');
   assert.equal(far.code, 2);
   assert.match(far.err, /only on the computer with the browser/);
   assert.equal((await world.run('write', '--yes', '/made-up/nothing')).code, 2);

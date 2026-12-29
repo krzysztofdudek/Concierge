@@ -1,4 +1,5 @@
-import { refusedFor } from '../browser/domain/limits.ts';
+import { OPENS, refusedFor } from '../browser/domain/limits.ts';
+import { mayOfFlag, type May } from '../shared/domain/may.ts';
 import { GOES_FAR } from '../far/domain/parts.ts';
 import { isWebAddress, noWebAddress } from '../shared/domain/address.ts';
 import { makeApp, type App, type Ports } from '../app.ts';
@@ -56,8 +57,18 @@ this one is connected, since when it is not, or what this one needs in its setti
 From there it only reads: no --reads, a script by its name alone, no address of the computer with the browser or of a
 private network. These limits stop mistakes; they are no wall against somebody who means harm.
 
-For "serve" alone, not for people: --asked-from-far <profiles> holds a command to what another computer may ask. Only these
+"may", in the entry of a computer, says what it may ask beyond that:
+  "may": { "sites": ["https://garden.example", "https://*.files.example"], "scripts": { "new-tools": ["days"] } }
+"sites" are the only ones that look, requests, check and ask open from there, redirects and clicks included; what a page
+loads for itself goes as ever, and what a frame of another site shows is left out of what is read. Without "sites" these four
+end with 2. "scripts" are the only ones that run starts and
+scripts lists, each with the arguments that may be given; sites do not hold for a script. A "may" that cannot be read
+lets that computer ask nothing, and so does a key in its entry that Concierge does not know, or a config.json that cannot
+be read. Without "may" it may ask what is said above. "status" there says what it may.
+
+For "serve" alone, not for people, right after the command: --asked-from-far <profiles> holds a command to what another computer may ask. Only these
 profiles; scripts by a plain name in the profile's folder; no --reads; no address of this computer or of a private network.
+--asked-from-far-may=<may as JSON>, right after it, adds the "may" of that computer. Anywhere else they end the command with 2.
 
 Every command that waits for the browser takes [--wait <minutes>] (default 60).
 Ends with: 0 done, 1 failed, 2 wrong command, 3 signed out, 4 the page refused, 75 busy.
@@ -118,17 +129,25 @@ export function parse(argv: string[]): Parsed {
   const flags: Record<string, unknown> = {};
   const args: Record<string, unknown> = {};
   const words: string[] = [];
-  for (let i = 0; i < rest.length; i++) {
+  // What `serve` adds stands first; anywhere else it could only come from the computer that asks.
+  let from = 0;
+  if (rest[0] === '--asked-from-far') {
+    const profiles = rest[1];
+    if (!profiles || profiles.startsWith('--')) return wrong(safe`--asked-from-far takes the profiles`);
+    flags['asked-from-far'] = profiles.split(',');
+    from = 2;
+    if (rest[2]?.startsWith('--asked-from-far-may=')) {
+      const may = mayOfFlag(rest[2].slice('--asked-from-far-may='.length));
+      if (typeof may === 'string') return wrong(safe`--asked-from-far-may cannot be read, so nothing is done: ${may}`);
+      flags['asked-from-far-may'] = may;
+      from = 3;
+    }
+  }
+  for (let i = from; i < rest.length; i++) {
     const word = rest[i] as string;
     if (!word.startsWith('--')) { words.push(word); continue; }
     const [key = '', ...inline] = word.slice(2).split('=');
-    if (key === 'asked-from-far') {
-      const value = inline.length ? inline.join('=') : rest[++i];
-      // Said once, by `serve`: a second one could only come from the computer that asks.
-      if (flags[key] !== undefined || !value) return wrong(safe`--asked-from-far takes the profiles, once`);
-      flags[key] = value.split(',');
-      continue;
-    }
+    if (key === 'asked-from-far' || key === 'asked-from-far-may') return wrong(safe`--${key} is for "serve" alone, which writes it first; nothing is done`);
     if (SWITCHES[command]?.includes(key) && !inline.length) { flags[key] = true; continue; }
     const known = VALUES[command]?.includes(key);
     if (!known && command !== 'run' && command !== 'write') return wrong(safe`"${command}" takes no --${key}`);
@@ -204,12 +223,19 @@ export function openDoor(ports: () => Ports, print: Print) {
   const asked = async (parsed: Exclude<Parsed, Refusal>): Promise<Outcome> => {
     const { command, name, words, flags, args } = parsed;
     const profiles = flags['asked-from-far'] as string[] | undefined;
-    const refusal = profiles && command !== 'help' && refusedFor({ profiles }, {
-      command, profile: name, flags, args, addresses: ['look', 'requests', 'check', 'ask'].includes(command) ? words.slice(1) : [],
+    const may = flags['asked-from-far-may'] as May | null | undefined;
+    let refusal = profiles && command !== 'help' ? refusedFor({ profiles, may: may ?? null }, {
+      command, profile: name, args, addresses: OPENS.includes(command) ? words.slice(1) : [],
+      flags: Object.fromEntries(Object.entries(flags).filter(([key]) => !key.startsWith('asked-from-far'))),
       ...(command === 'run' ? { script: words[1] ?? '' } : {}),
-    });
+    }) : null;
+    // A `serve` from before `may` still runs and does not hand it over.
+    if (!refusal && profiles && may === undefined && command !== 'help' && await makeApp(ports(), (line) => print.err(line)).limitsUnsaid()) {
+      refusal = wrong(safe`"concierge serve" on the computer with the browser is older than its "may": start it anew`);
+    }
     if (refusal) return { out: [], err: [], refusal: await makeApp(ports(), (line) => print.err(line)).refusedOf(name, refusal) };
-    app = makeApp(ports(), (line) => print.err(line), !!profiles, (line) => print.out(line));
+    const limits = profiles ? { sites: may && OPENS.includes(command) ? may.sites : null, scripts: may ? Object.keys(may.scripts) : null } : null;
+    app = makeApp(ports(), (line) => print.err(line), limits, (line) => print.out(line));
     // With it this computer serves another, so it has the browser.
     if (!profiles && !WORKS_HERE.includes(command) && await app.away()) return sendFar(app, parsed);
     return dispatch(app, parsed);

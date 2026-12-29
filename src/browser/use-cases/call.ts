@@ -4,7 +4,8 @@ import { nameless, safe, sitesOnly, type Safe } from '../../shared/domain/secret
 import { isSignInUrl } from '../../shared/domain/signin.ts';
 import { MOST_FORBIDDEN, refusalOf, refused } from '../domain/answer.ts';
 import { copyable } from '../domain/headers.ts';
-import { namedSite, sameSite } from '../domain/site.ts';
+import { namedSite } from '../../shared/domain/named-site.ts';
+import { sameSite } from '../domain/site.ts';
 import type { Answer, Came, Heard, Tab } from '../ports/browser.ts';
 import type { Fence } from './fence.ts';
 import type { Said } from './leave.ts';
@@ -84,7 +85,7 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
   const content = text === undefined ? {} : { body: text };
 
   async function send(ask: () => Promise<Came<Answer> & { unallowed?: boolean }>, watched: boolean) {
-    const held = fence?.held() ?? 0;
+    const before = fence?.held() ?? 0;
     const answer = await pace.ask(address, pause, async () => {
       sending?.(address);
       const answered = watched ? seen.asks(address) : null;
@@ -93,7 +94,7 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
       if (got.came) came?.(address, verb, got.status);
       return got;
     }, (got) => (got.came ? { status: got.status, retryAfter: got.headers['retry-after'] ?? seen.retryAfter(address) } : null), changes && !own);
-    return { answer, kept: fence?.since(held) };
+    return { answer, kept: fence?.since(before) };
   }
 
   /** `from` is the site whose page sent the copied headers. */
@@ -117,6 +118,7 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
   }
 
   const target = new URL(address).origin;
+  const held = fence?.mayGo ? { mayGo: fence.mayGo } : {};
   const isNamed = !!named?.(address);
   const binary = as === undefined ? {} : { as };
   /** Of the page's requests like it, the one whose headers may go to this address; the latest first. */
@@ -175,10 +177,10 @@ export async function call(calls: Calls, url: string, { like, page, method = 'GE
     if (!from) return elsewhere();
     const had = keptFrom(from.address, await from.headers());
     const how = credentials ?? (had.cookies && had.origin === target ? 'include' : 'same-origin');
-    const got = await send(() => tab.ask({ address, method: verb, headers: { ...had.headers, ...sends }, ...content, ...binary, mayCarry: mayCarry(had.origin), credentials: how }), true);
+    const got = await send(() => tab.ask({ address, method: verb, headers: { ...had.headers, ...sends }, ...content, ...binary, ...held, mayCarry: mayCarry(had.origin), credentials: how }), true);
     // A site of `to` may let no page ask it. What only reads is then asked by the browser itself.
     const unasked = !('no' in got.answer) && !got.answer.came && !!got.answer.unallowed && !got.kept && isNamed && had.origin !== target && (own || !changes);
     return judged(unasked ? await direct(had, tab.address()) : got, had.origin);
   }
-  return judged(await send(() => tab.ask({ address, method: verb, headers: sends, ...content, ...binary, credentials: credentials ?? 'same-origin' }), true));
+  return judged(await send(() => tab.ask({ address, method: verb, headers: sends, ...content, ...binary, ...held, credentials: credentials ?? 'same-origin' }), true));
 }

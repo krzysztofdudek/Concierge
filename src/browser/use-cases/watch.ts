@@ -29,7 +29,7 @@ export function watch(tab: Tab): Watch {
     if (answer.navigation) { refusal = judge(answer.first, answer.address, answer.status, answer.challenge); return; }
     const own = judgeOwn(answer.site, answer.address, answer.status);
     refusal = own.refusal ?? null;
-    if (own.missing) missing.push(own.missing);
+    if (own.missing && !answer.foreign) missing.push(own.missing);
   };
   const stop = tab.listen({
     answered(answer) {

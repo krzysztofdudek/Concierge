@@ -75,8 +75,9 @@ export async function look(command: Command & { results: Results }, name: string
       if (stopped) return stopped;
       if (options.picture) await scrollThrough(tab);
       const header = safe`# ${await tab.title()}\n# ${tab.address()}\n\n`;
-      const { text, missing: frames } = await tab.text();
+      const { text, missing: frames, others } = await tab.text();
       missing.push(...frames.map((frame) => safe`the text of the frame ${frame}`));
+      if (others) missing.push(safe`the text of a frame of another site`);
       const page = asItIs(`${header}${text}\n`);
       const keep = async (file: string, data: Safe<string> | Safe<Uint8Array>) => got.push(await folder.write(file, data));
       await keep('page.txt', page);
@@ -109,6 +110,7 @@ export async function look(command: Command & { results: Results }, name: string
     result = await quietly(command, result);
     missing.unshift(result.why);
   }
+  if (command.barred) { await folder.takeBack(); got.length = 0; }
   await leave();
   const err = [safe`written: ${folder.path}`];
   return isRefusal(result) ? failed(result, [], err) : done([result], err);

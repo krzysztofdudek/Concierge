@@ -1,9 +1,13 @@
 import { refuse, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, safeUrl } from '../../shared/domain/secrets.ts';
-import { isAddress, isHere, ofThisComputer } from '../domain/limits.ts';
+import { isAddress, isHere, notOnSites, ofThisComputer } from '../domain/limits.ts';
+import { onSites } from '../../shared/domain/may.ts';
 import type { Browser, Tab } from '../ports/browser.ts';
 
-/** Keeps the tab of a command that another computer asked for away from this computer's own addresses. */
+/**
+ * Keeps the tab of a command that another computer asked for away from this computer's own addresses, and with `sites`
+ * its pages and questions on those.
+ */
 export type Fence = {
   around(tab: Tab): Promise<void>;
   /** How often something was kept back. */
@@ -12,9 +16,13 @@ export type Fence = {
   refusal(): Refusal | null;
   /** Why the first of what was kept back after `held()` said `count` was. */
   since(count: number): Refusal | null;
+  /** With sites: whether a question may take this step; one that may not is kept back. */
+  mayGo?(address: string): boolean;
+  /** Why the page may not stand where it stands, however it got there. */
+  stands(address: string): Refusal | null;
 };
 
-export function makeFence(browser: Browser): Fence {
+export function makeFence(browser: Browser, sites: string[] | null = null): Fence {
   const kept: { why: Refusal; page: boolean }[] = [];
   const known = new Map<string, Promise<boolean>>();
   const unknown = new Set<string>();
@@ -39,8 +47,18 @@ export function makeFence(browser: Browser): Fence {
     kept.push({ page, why: nameless ? refuse('failed', safe`${safeUrl(address)} is a name that cannot be looked up`) : ofThisComputer(address) });
   };
 
+  const opens = (address: string) => /^(about|chrome-error):/i.test(address) || onSites(sites!, address.replace(/^blob:/i, ''));
+  const away = (address: string) => { kept.push({ page: true, why: notOnSites(sites!, address) }); };
+  const mayGo = (address: string) => {
+    const may = opens(address);
+    if (!may) away(address);
+    return may;
+  };
+
   return {
-    around: (tab) => tab.guard(allows, keep),
+    around: (tab) => tab.guard(allows, keep, sites ? { opens, kept: away } : undefined),
+    ...(sites ? { mayGo } : {}),
+    stands: (address) => (!sites || opens(address) ? null : notOnSites(sites, address)),
     held: () => kept.length,
     refusal: () => kept.find((one) => one.page)?.why ?? null,
     since: (count) => kept[count]?.why ?? null,

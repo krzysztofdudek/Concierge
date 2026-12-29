@@ -23,11 +23,12 @@ export async function requests(command: Command & { results: Results }, name: st
   const asked = quiet
     ? { command: 'requests', profile: name, url: sitesOnly(address), click: clicks.length, reads: reads.length }
     : { command: 'requests', profile: name, url: safeUrl(address), match: match && safeText(match), click: clicks, reads };
+  let others = false;
   const lacks = () => (quiet ? missing.map(sitesOnly) : missing);
 
   let result = await withTab(command, name, 'requests', options.wait, async (tab): Promise<Refusal | null> => {
     const answers: Promise<void>[] = [];
-    const stop = listen(tab, entries, answers, match);
+    const stop = listen(tab, entries, answers, match, () => { others = true; });
     const seen = watch(tab);
     const hold = await holdOf(tab, reads);
     try {
@@ -43,6 +44,7 @@ export async function requests(command: Command & { results: Results }, name: st
       return stopped;
     } finally {
       stop();
+      if (others) missing.push(safe`what was asked for of a frame of another site`);
       missing.push(...seen.missing);
       seen.stop();
       await hold.stop();
@@ -71,9 +73,10 @@ export async function requests(command: Command & { results: Results }, name: st
   return isRefusal(result) ? failed(result, out, err) : done(out, err);
 }
 
-function listen(tab: Tab, entries: Map<number, Entry>, answers: Promise<void>[], match: string | undefined) {
+function listen(tab: Tab, entries: Map<number, Entry>, answers: Promise<void>[], match: string | undefined, another: () => void) {
   return tab.listen({
     asked(request: Heard) {
+      if (request.foreign) return another();
       if (request.dull || (match && !request.address.includes(match))) return;
       const sends = request.method !== 'GET' && request.method !== 'HEAD';
       entries.set(request.id, {

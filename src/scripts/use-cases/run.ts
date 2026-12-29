@@ -33,7 +33,7 @@ export async function run(command: Command & { results: Results; library: Librar
   let returned: unknown;
   const asked = { command: 'run', profile: name, script, args: argsBy(options.args, command.quiet) };
   const pace = makePace(command.clock, command.say);
-  const leave = () => folder.write('result.json', safeJson({ asked, requests: { ...kept.requests, waited: pace.waited() }, sites: [...kept.sites], got: gotBy(kept, command.quiet), missing: kept.missing, returned: plain(returned), log: kept.log }));
+  const leave = () => folder.write('result.json', safeJson({ asked, requests: { ...kept.requests, waited: pace.waited() }, sites: [...kept.sites], got: command.barred ? [] : gotBy(kept, command.quiet), missing: kept.missing, returned: plain(returned), log: kept.log }));
 
   const lies = 'folder' in loaded ? loaded.folder : script;
   const ran = 'broken' in loaded ? { ...refuse('failed', safe`${loaded.broken}`), hushed: safe`the script did not load` } : await alone(command, name, lies, `run ${script}`, options.wait, async (left): Promise<Refusal | null> => {
@@ -68,6 +68,7 @@ export async function run(command: Command & { results: Results; library: Librar
     result = await quietly(command, result);
     kept.missing.unshift(result.why);
   }
+  if (command.barred) await folder.takeBack();
   await leave();
   const out = [safe`${folder.path}`];
   return isRefusal(result) ? failed(result, out) : done(out);

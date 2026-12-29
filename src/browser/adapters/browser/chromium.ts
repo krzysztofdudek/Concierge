@@ -12,7 +12,7 @@ import type { Clock } from '../../../shared/ports/clock.ts';
 import { carried } from '../../../shared/domain/environment.ts';
 import { startOf } from '../queue/disk.ts';
 import { isZombie, namesFolder, type BrowserState, type Owner } from '../../domain/profile.ts';
-import type { Answered, Browser, Heard, Session, Tab } from '../../ports/browser.ts';
+import type { Answered, Browser, Heard, Only, Session, Tab } from '../../ports/browser.ts';
 
 const alive = (pid: number): boolean => {
   try { process.kill(pid, 0); } catch (e) {
@@ -220,7 +220,10 @@ export function chromiumBrowser({ home, browsers, clock, env: given, quietMs = 5
       try { await (await browser.newBrowserCDPSession()).send('Browser.close'); } catch { /* it went while answering */ }
     } else if (isOurs(state.pid, folder)) process.kill(state.pid, 'SIGTERM');
     await clock.wait(() => !alive(state.pid), clock.now() + 10_000);
-    if (isOurs(state.pid, folder)) process.kill(state.pid, 'SIGKILL');
+    if (isOurs(state.pid, folder)) {
+      process.kill(state.pid, 'SIGKILL');
+      await clock.wait(() => !alive(state.pid), clock.now() + 10_000);
+    }
     rmSync(stateOf(profile), { force: true });
     return true;
   }
@@ -360,6 +363,36 @@ async function closeOpened(context: BrowserContext, names: string[]) {
 
 type Waits = { quietMs: number; clickMs: number };
 
+/**
+ * Which windows are a tab's. The browser forgets who opened a window once that one has closed, and then says nothing of
+ * it to whoever follows the pages, so each opener is written down as the window is made.
+ */
+async function familyOf(context: BrowserContext, root: string) {
+  // Only the browser's own session hears every request: a page's misses frames of other sites and new windows.
+  const talk = await (context.browser() as Chromium).newBrowserCDPSession();
+  const openers = new Map<string, string | null>();
+  const note = ({ targetInfo: one }: { targetInfo: { targetId: string; type: string; openerId?: string } }) => {
+    if (one.type === 'page' && !openers.get(one.targetId)) openers.set(one.targetId, one.openerId ?? null);
+  };
+  talk.on('Target.targetCreated', note);
+  talk.on('Target.targetInfoChanged', note);
+  await talk.send('Target.setDiscoverTargets', { discover: true });
+  return {
+    talk,
+    knows: (name: string) => openers.has(name),
+    /** True also where it cannot be told. */
+    holds(name: string): boolean {
+      for (let one: string | null = name; one !== root; one = openers.get(one) as string | null) {
+        if (one === null) return false;
+        if (!openers.has(one)) return true;
+      }
+      return true;
+    },
+  };
+}
+
+type Family = Awaited<ReturnType<typeof familyOf>>;
+
 // The browser's own name for a tab, the same to every command that attaches.
 async function targetOf(context: BrowserContext, page: Page): Promise<string> {
   const talk = await context.newCDPSession(page);
@@ -383,10 +416,11 @@ function session(browser: Chromium, window: boolean, tabs: string, clock: Clock,
     window,
     async tab(owner) {
       const page = await context.newPage();
-      if (!owner) return tabOf(context, page, clock, waits);
+      const family = await familyOf(context, await targetOf(context, page));
+      if (!owner) return tabOf(context, page, family, clock, waits);
       await writeDown(tabs, context, page, owner);
       // A window that the tab opens is its command's too.
-      return tabOf(context, page, clock, waits, (popup) => void writeDown(tabs, context, popup, owner).catch(() => { /* it closed at once */ }));
+      return tabOf(context, page, family, clock, waits, (popup) => void writeDown(tabs, context, popup, owner).catch(() => { /* it closed at once */ }));
     },
     async closeAbandoned(lives) {
       if (!existsSync(tabs)) return;
@@ -442,25 +476,35 @@ async function inPage(to: string, init: RequestInit, packed: string | null, bina
 // Names one question apart from another on the same page.
 let questions = 0;
 
-function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, clickMs }: Waits, opened: (popup: Page) => void = () => {}): Tab {
+function tabOf(context: BrowserContext, page: Page, family: Family, clock: Clock, { quietMs, clickMs }: Waits, opened: (popup: Page) => void = () => {}): Tab {
   const own = new Set<Page>();
   // Asked while the page is there: once it is closed it can no longer say its name.
   const names: Promise<string | null>[] = [];
   const open = new Set<Request>();
   let changed = clock.now();
+  let fence: { allows(address: string): Promise<boolean>; kept(address: string, page: boolean): void } | null = null;
+  let only: Only | undefined;
   const follow = (one: Page) => {
+    if (own.has(one)) return;
     own.add(one);
     names.push(targetOf(context, one).catch(() => null /* it closed at once */));
-    one.on('popup', (popup) => { follow(popup); opened(popup); });
+    one.on('popup', adopt);
     const over = (request: Request) => { open.delete(request); changed = clock.now(); };
     one.on('request', (request) => { open.add(request); changed = clock.now(); });
     one.on('requestfinished', over);
     one.on('requestfailed', over);
+    if (fence) void watched(one, fence).catch(() => { /* it closed at once */ });
   };
+  const adopt = (popup: Page) => {
+    if (own.has(popup)) return;
+    follow(popup);
+    opened(popup);
+  };
+  // One whose opener has closed is no popup of any page any more.
+  const arrived = (one: Page) => void targetOf(context, one).then((name) => { if (family.holds(name)) adopt(one); }).catch(() => { /* it closed at once */ });
   follow(page);
+  context.on('page', arrived);
 
-  let unguard = async () => {};
-  let fence: { allows(address: string): Promise<boolean>; kept(address: string, page: boolean): void } | null = null;
 
   /**
    * Whether the request of this frame or worker comes from a tab that is not of this one: a person's, or another
@@ -471,9 +515,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     const { targetInfos } = await talk.send('Target.getTargets');
     const worker = targetInfos.find((one) => one.targetId === frame && one.type.endsWith('_worker'));
     for (const other of context.pages()) {
-      let opener: Page | null = other;
-      while (opener && !own.has(opener)) opener = await opener.opener();
-      if (opener) continue;
+      if (own.has(other) || family.holds(await targetOf(context, other))) continue;
       if (worker) {
         if (other.frames().some((one) => originOf(one.url()) === originOf(worker.url))) return true;
         continue;
@@ -492,6 +534,16 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     return false;
   }
 
+  /**
+   * Whether this tab or a window of it goes somewhere; null for what is no tab or window. A page whose navigation is
+   * stopped answers nothing until it goes on, so only the browser is asked.
+   */
+  async function ourWindow(talk: CDPSession, frame: string | undefined): Promise<boolean | null> {
+    if (frame !== undefined && family.knows(frame)) return family.holds(frame);
+    const { targetInfos } = await talk.send('Target.getTargets');
+    return targetInfos.some((one) => one.targetId === frame && one.type === 'page') ? true : null;
+  }
+
   // What the requests do not show: a socket, and a file of this computer that a page is told to go to.
   async function watched(one: Page, { allows, kept }: NonNullable<typeof fence>) {
     one.on('framenavigated', (frame) => {
@@ -499,13 +551,24 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       kept(frame.url(), true);
       void one.close().catch(() => { /* gone already */ });
     });
-    one.on('popup', (popup) => void watched(popup, { allows, kept }).catch(() => { /* it closed at once */ }));
     await one.routeWebSocket(/.*/, async (socket) => {
       if (await allows(socket.url())) { socket.connectToServer(); return; }
       kept(socket.url(), false);
       await socket.close();
     });
   }
+
+  /** The frame is, or lies in, a frame of another site. `at` is where it is to go, when that is what is asked about. */
+  const another = (frame: Frame, at?: string): boolean => {
+    if (!only || !frame.parentFrame()) return false;
+    for (let one: Frame | null = frame; one?.parentFrame(); one = one.parentFrame()) {
+      const address = one === frame ? at ?? one.url() : one.url();
+      if (/^https?:/i.test(address) && !only.opens(address)) return true;
+    }
+    return false;
+  };
+  // Between a click and the page that has settled after it.
+  let clicking = false;
 
   const ids = new WeakMap<Request, number>();
   let next = 0;
@@ -527,6 +590,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       address: request.url(),
       dull: DULL.has(request.resourceType()),
       navigation: !!from && request.isNavigationRequest() && request.frame() === from.mainFrame(),
+      foreign: !!from && another(request.frame(), request.isNavigationRequest() ? request.url() : undefined),
       first: first.url(),
       site: from ? originOf(from.url()) : null,
       headerNames: () => Object.keys(request.headers()),
@@ -562,7 +626,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
    * It is the page's session that hears the steps: the browser's own hears nothing of a document that was loaded before
    * it asked. The page's does not hear a service worker, so the question goes past it.
    */
-  async function looked(address: string, init: object, packed: string | null, binary: boolean, headers: Record<string, string>, mayCarry: (address: string) => boolean) {
+  async function looked(address: string, init: object, packed: string | null, binary: boolean, headers: Record<string, string>, mayCarry: (address: string) => boolean, mayGo: (address: string) => boolean) {
     const talk = await context.newCDPSession(page);
     try {
       await talk.send('Network.enable');
@@ -603,6 +667,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
           return talk.send('Fetch.continueRequest', { requestId });
         }
         try {
+          if (!mayGo(request.url)) return await stop();
           if (mayCarry(request.url)) return await talk.send('Fetch.continueRequest', { requestId });
           if (request.hasPostData) return await stop();
           const left = Object.entries(request.headers).filter(([one]) => !given.has(one.toLowerCase())).map(([one, value]) => ({ name: one, value }));
@@ -629,6 +694,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     const limit = clock.now() + 8000;
     changed = clock.now();
     await clock.wait(() => !open.size && clock.now() - changed >= quietMs, limit);
+    clicking = false;
   }
 
   return {
@@ -659,18 +725,36 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     async text() {
       const parts: string[] = [];
       const missing: string[] = [];
+      let others = false;
       for (const frame of page.frames()) {
+        if (another(frame)) { others = true; continue; }
         try {
           if (await shown(frame)) parts.push(await frame.locator('body').innerText({ timeout: 10_000 }));
         } catch {
           missing.push(frame.url()); // a frame that went away or cannot be read is named as missing
         }
       }
-      return { text: parts.filter((part) => part.trim()).join('\n\n'), missing };
+      return { text: parts.filter((part) => part.trim()).join('\n\n'), missing, others };
     },
     html: () => page.content(),
     // How long it may take is the use case's to say.
-    picture: () => page.screenshot({ fullPage: true, timeout: 0 }),
+    async picture() {
+      // A frame of another site is not painted.
+      const hidden = [];
+      for (const frame of page.frames()) {
+        if (!another(frame) || another(frame.parentFrame() as Frame)) continue;
+        const element = await frame.frameElement();
+        const was = await element.evaluate((one) => {
+          const before = (one as HTMLElement).style.cssText;
+          (one as HTMLElement).style.setProperty('visibility', 'hidden', 'important');
+          return before;
+        });
+        hidden.push({ element, was });
+      }
+      try { return await page.screenshot({ fullPage: true, timeout: 0 }); } finally {
+        for (const { element, was } of hidden) await element.evaluate((one, before) => { (one as HTMLElement).style.cssText = before; }, was).catch(() => { /* the frame is gone */ });
+      }
+    },
     async asksPassword() {
       for (const frame of page.frames()) {
         // A frame that went away asks for nothing.
@@ -681,6 +765,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     async links() {
       const out = [];
       for (const frame of page.frames()) {
+        if (another(frame)) continue;
         const found = await frame.locator('a[href]').evaluateAll((all) => (all as HTMLAnchorElement[])
           .filter((a) => /^https?:$/.test(a.protocol))
           .map((a) => ({ text: a.innerText.trim(), address: a.href.split('#')[0] ?? '', download: a.hasAttribute('download') })))
@@ -695,7 +780,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       try {
         // With a fence the redirects are followed here, one by one, so that each address is asked about first.
         for (let at = address, hop = 0; hop <= 20; hop++) {
-          if (fence && !(await fence.allows(at))) return { came: false, why: `${at} is not asked` };
+          if (fence && (!(await fence.allows(at)) || only?.opens(at) === false)) return { came: false, why: `${at} is not asked` };
           const response = await context.request.get(at, { headers: { 'user-agent': agent }, timeout: 60_000, ...(fence ? { maxRedirects: 0 } : {}) });
           const next = response.headers().location;
           if (fence && next && response.status() >= 300 && response.status() < 400) { at = new URL(next, at).href; continue; }
@@ -707,6 +792,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       }
     },
     async click(text) {
+      clicking = true;
       try { await page.getByText(text).first().click({ timeout: clickMs }); return true; } catch {
         return false; // nothing to click is an answer
       }
@@ -722,12 +808,12 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
     async scrollToTop() {
       await page.evaluate(() => scrollTo(0, 0));
     },
-    async ask({ address, body, as, mayCarry, ...options }) {
+    async ask({ address, body, as, mayCarry, mayGo, ...options }) {
       // Bytes go into the page as text, which it turns back into bytes.
       const bytes = body instanceof Uint8Array ? Buffer.from(body).toString('base64') : null;
       const init = { ...options, ...(typeof body === 'string' ? { body } : {}) };
-      const answer = mayCarry
-        ? await looked(address, init, bytes, as === 'bytes', options.headers, mayCarry)
+      const answer = mayCarry || mayGo
+        ? await looked(address, init, bytes, as === 'bytes', options.headers, mayCarry ?? (() => true), mayGo ?? (() => true))
         : await page.evaluate(`(${inPage})(${JSON.stringify(address)}, ${JSON.stringify(init)}, ${JSON.stringify(bytes)}, ${as === 'bytes'})`) as Awaited<ReturnType<typeof inPage>>;
       if (!answer.came) return answer;
       const { packed: got, ...rest } = answer;
@@ -743,6 +829,7 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       try {
         for (let at = address, hop = 0; hop <= 20; hop++) {
           if (fence && !(await fence.allows(at))) { fence.kept(at, false); return { came: false, why: `${at} is not asked` }; }
+          if (only && !only.opens(at)) { only.kept(at); return { came: false, why: `${at} is not asked` }; }
           // An empty header keeps the cookies of the profile out.
           const own = { ...(typed || typeof body !== 'string' ? {} : { 'content-type': 'text/plain;charset=UTF-8' }), ...headers, ...(credentials === 'include' ? {} : { cookie: '' }) };
           const response = await context.request.fetch(at, {
@@ -786,17 +873,23 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
         },
       };
     },
-    async guard(allows, kept) {
+    async guard(allows, kept, held) {
       fence = { allows, kept };
-      // Only the browser's own session hears every request: a page's misses frames of other sites and new windows.
-      const talk = await (context.browser() as Chromium).newBrowserCDPSession();
+      only = held;
+      const { talk } = family;
+      page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) clicking = false; });
       talk.on('Fetch.requestPaused', ({ requestId, request, resourceType, frameId }) => void (async () => {
-        if ((await allows(request.url)) || (await theirs(talk, frameId))) return talk.send('Fetch.continueRequest', { requestId });
-        kept(request.url, resourceType === 'Document');
+        const here = !(await allows(request.url));
+        const away = !here && resourceType === 'Document' && held?.opens(request.url) === false;
+        const window = (here || away) && resourceType === 'Document' ? await ourWindow(talk, frameId) : null;
+        // `only` holds windows, and a frame that a click leads; one that the page brings along goes as what it loads.
+        const passes = (!here && !away) || window === false || (window === null && ((away && !(clicking && resourceType === 'Document')) || await theirs(talk, frameId)));
+        if (passes) return talk.send('Fetch.continueRequest', { requestId });
+        if (away) held!.kept(request.url);
+        else kept(request.url, resourceType === 'Document');
         return talk.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
       })().catch(() => { /* the request or the browser is gone */ }));
       await talk.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
-      unguard = () => talk.detach().catch(() => { /* the browser is gone */ });
       await watched(page, fence);
     },
     scriptPage: () => page,
@@ -809,7 +902,8 @@ function tabOf(context: BrowserContext, page: Page, clock: Clock, { quietMs, cli
       const mine = (await Promise.all(names)).filter((name) => name !== null);
       await closeOpened(context, mine).catch(() => { /* the browser is gone, and its windows with it */ });
       await Promise.all([...own].map((one) => one.close().catch(() => { /* gone already */ })));
-      await unguard();
+      context.off('page', arrived);
+      await family.talk.detach().catch(() => { /* the browser is gone */ });
     },
   };
 }

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.0 (2026-12-29)
+
+### For the agent that updates
+- **Why:** A `concierge serve` that was started before the update runs the old code. It does not hand `may` over, so what it starts ends with 2 while `config.json` holds a `may`.
+- **Do:** Stop `concierge serve` and start it again.
+- **Only when:** `concierge serve` was running on this computer during the update.
+- **Restarts:** `concierge serve`. The browsers keep running and keep their sign-ins. A command that another computer had running through it ends and has to be asked again.
+- **Check:** `concierge status` begins with `concierge 0.5.0`, and with computers in `config.json` says that `serve` runs.
+
+### Added
+
+- `may`, in the entry of a computer in `config.json`, says what that computer may ask: the sites that `look`, `requests`, `check` and `ask` open, and the scripts that `run` starts, each with the names of its arguments. Anything else ends with 2, and `status` there says what it may. A `may` that cannot be read lets that computer ask nothing. Without `may` it may ask what it could before. With `sites`, `look`, `requests` and `ask` leave out what a frame of another site shows and say that it is missing. When a click leads a frame to another site, the command ends with 2. The computer with the browser needs 0.5.0 for it, the other one needs no update.
+
+### Changed
+
+- While `config.json` on the computer with the browser cannot be read, nothing that another computer asks is done.
+- A key other than `ssh`, `command`, `profiles` and `may` in the entry of a computer lets that computer ask nothing until you remove it. The log of `serve` and `status` name the key.
+
+### Fixed
+
+- A window that stayed open after the window that opened it had closed could ask addresses of your computer or of your private network during a command from another computer.
+- `check` from another computer always ended with 2.
+- While a command from another computer ran, a tab of your own did not load an address of your computer or of your private network.
+
 ## 0.4.2 (2026-12-29)
 
 ### For the agent that updates

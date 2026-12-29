@@ -89,7 +89,7 @@ test('what version 0.1.0 wrote down opens: the configuration, a browser that is 
 
 test('a command with --asked-from-far that reached this computer or left its profile breaks what must always hold', async () => {
   const world = await openWorld({ description: village });
-  const sent = await world.run('look', 'home', at('/'), '--asked-from-far', 'home', '--out', 'far');
+  const sent = await world.run('look', '--asked-from-far', 'home', 'home', at('/'), '--out', 'far');
   world.computer.reached.push({ method: 'GET', address: 'http://localhost/notes', command: sent.pid });
   assert.throws(() => world.check(), /reached this one/);
   world.computer.reached.pop();

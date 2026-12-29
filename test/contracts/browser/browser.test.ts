@@ -337,6 +337,83 @@ function contract(side: string, make: () => Promise<Side>) {
     assert.deepEqual(made.heard().slice(before), ['/api/hop with it', 'elsewhere /taken without it']);
   });
 
+  test(`${side} browser: with only, a tab itself goes nowhere else: by a redirect, a click, a script of the page, a question or a file`, async () => {
+    await ready();
+    const at = (path: string) => `${made.origin}${path}`;
+    const own = new URL(made.origin).origin;
+    const elsewhere = () => made.heard().filter((one) => one.startsWith('elsewhere ') && /\/taken /.test(one)).length;
+    const before = elsewhere();
+    /** A tab of its own for each way off: a page that was held is still on its way to the browser's page of errors. */
+    async function held(go: (tab: Tab, kept: Promise<string>) => Promise<void>) {
+      const tab = await session.tab();
+      const kept = Promise.withResolvers<string>();
+      await tab.guard(async () => true, () => {}, {
+        opens: (address) => /^(about|chrome-error):/.test(address) || new URL(address).origin === own,
+        kept: (address) => kept.resolve(new URL(address).pathname),
+      });
+      try { await go(tab, kept.promise); } finally { await tab.close(); }
+    }
+    await held(async (tab, kept) => {
+      assert.equal((await tab.open(at('/sends-on'))).came, false);
+      assert.equal(await kept, '/taken');
+    });
+    await held(async (tab, kept) => {
+      // What a page loads for itself from there is not held.
+      await open(tab, at('/abroad'));
+      assert.equal(await tab.click('Partner'), true);
+      assert.equal(await kept, '/taken');
+    });
+    await held(async (tab, kept) => {
+      await tab.open(at('/leads-on'));
+      assert.equal(await kept, '/taken');
+    });
+    await held(async (tab) => {
+      await open(tab, at('/'));
+      const asked: string[] = [];
+      const answer = await tab.ask({ address: at('/api/hop'), method: 'GET', headers: {}, credentials: 'same-origin', mayGo: (address) => { asked.push(new URL(address).pathname); return new URL(address).origin === own; } });
+      assert.equal(answer.came, false);
+      assert.deepEqual(asked, ['/api/hop', '/taken']);
+      assert.equal((await tab.file(at('/api/hop'))).came, false);
+    });
+    assert.equal(elsewhere(), before);
+  });
+
+  // Frames of another site are a real browser\'s.
+  if (side === 'real') test('real browser: with only, a frame that a click leads away is held, and one that the page brings along is left out of what is read', async () => {
+    await ready();
+    const tab = await session.tab();
+    const { origin } = made;
+    const beside = origin.replace('127.0.0.1', 'localhost');
+    const kept = Promise.withResolvers<string>();
+    await tab.guard(async () => true, () => {}, { opens: (address) => /^(about|chrome-error):/.test(address) || address.startsWith(origin), kept: (address) => kept.resolve(address) });
+    const foreign: string[] = [];
+    tab.listen({ asked: (request) => { if (request.foreign) foreign.push(request.address.replace(beside, '')); } });
+    const page = tab.scriptPage() as { evaluate(code: string): Promise<unknown>; frames(): { url(): string; evaluate(code: string): Promise<unknown> }[] };
+    await tab.open(`${origin}/hours`);
+    await page.evaluate(`new Promise((done) => {
+      const frame = document.createElement('iframe'); frame.name = 'box'; frame.onload = done; frame.src = '${beside}/?theirs';
+      const link = document.createElement('a'); link.href = '${beside}/hours?led'; link.target = 'own'; link.textContent = 'Lead away';
+      const own = document.createElement('iframe'); own.name = 'own'; own.src = '/tools';
+      document.body.append(frame, own, link);
+    })`);
+    await page.frames().find((one) => one.url().startsWith(beside))!.evaluate(`fetch('/api/hours').then((got) => got.text())`);
+    await tab.settled();
+    const { text, others } = await tab.text();
+    assert.equal(others, true);
+    assert.match(text, /Open on Tuesdays[\s\S]*All tools/);
+    assert.doesNotMatch(text, /Welcome/);
+    // The page's own link there is its own; those of the frame are not.
+    assert.deepEqual((await tab.links()).filter((link) => link.address.startsWith(beside)).map((link) => link.address), [`${beside}/hours?led`]);
+    assert.ok((await tab.picture()).length > 10);
+    assert.ok(foreign.includes('/?theirs') && foreign.includes('/api/hours'), foreign.join(' '));
+    const before = made.hits!.length;
+    assert.equal(await tab.click('Lead away'), true);
+    assert.equal(await kept.promise, `${beside}/hours?led`);
+    await tab.settled();
+    assert.equal(made.hits!.length, before);
+    await tab.close();
+  });
+
   // Frames, windows and sockets are things only a real browser has.
   if (side === 'real') test('real browser: a guard reaches frames of another site, windows the page opens and sockets, and leaves other tabs alone', async () => {
     await ready();
@@ -377,8 +454,90 @@ function contract(side: string, make: () => Promise<Side>) {
       await new Promise((done) => { navigator.serviceWorker.onmessage = done; active.postMessage('${elsewhere}/persons-worker'); });
     })()`);
     assert.deepEqual(reached(), ['/persons', '/persons-frame', '/persons-worker']);
+    // Their own tab goes where the guarded one may not.
+    assert.deepEqual(await person.open(`${elsewhere}/persons-page`), { came: true });
     await guarded.close();
     await person.close();
+  });
+  if (side === 'real') test('real browser: with only, a window that the page opens goes nowhere else either, and other tabs and frames do', async () => {
+    await ready();
+    const [guarded, person] = [await session.tab(), await session.tab()];
+    const { origin, elsewhere, reachedElsewhere } = made;
+    const before = reachedElsewhere!.length;
+    let kept = Promise.withResolvers<string>();
+    await guarded.guard(async () => true, () => {}, { opens: (address) => address.startsWith(origin) || address === 'about:blank', kept: (address) => kept.resolve(new URL(address).pathname) });
+    const page = guarded.scriptPage() as { evaluate(code: string): Promise<unknown> };
+    await guarded.open(`${origin}/`);
+    await page.evaluate(`new Promise((done) => { const frame = document.createElement('iframe'); frame.onload = done; frame.src = '${elsewhere}/in-a-frame'; document.body.append(frame); })`);
+    await page.evaluate(`window.open('${elsewhere}/from-window', '_blank', 'noopener')`);
+    assert.equal(await kept.promise, '/from-window');
+    // Also one that a frame opens, of the same site as the page or of another.
+    type Framed = { frames(): { url(): string; evaluate(code: string): Promise<unknown> }[] };
+    await page.evaluate(`new Promise((done) => { const frame = document.createElement('iframe'); frame.onload = done; frame.src = '/hours'; document.body.append(frame); })`);
+    for (const [from, path] of [[`${origin}/hours`, '/from-inner'], [`${elsewhere}/in-a-frame`, '/from-outer']] as const) {
+      kept = Promise.withResolvers();
+      await (guarded.scriptPage() as Framed).frames().find((one) => one.url() === from)!.evaluate(`window.open('${elsewhere}${path}', '_blank', 'noopener')`);
+      assert.equal(await kept.promise, path);
+    }
+    assert.deepEqual(await person.open(`${elsewhere}/persons-own`), { came: true });
+    assert.deepEqual(reachedElsewhere!.slice(before).map((hit) => hit.path).filter((path) => path !== '/favicon.ico'), ['/in-a-frame', '/persons-own']);
+    await guarded.close();
+    await person.close();
+  });
+  if (side === 'real') test('real browser: a window stays the command\'s by its whole chain of openers, also after they closed', async () => {
+    await ready();
+    const { origin, elsewhere, reachedElsewhere } = made;
+    const before = reachedElsewhere!.length;
+    type Window = { evaluate(code: string): Promise<unknown>; waitForLoadState(): Promise<void>; waitForEvent(name: 'close'): Promise<unknown>; isClosed(): boolean; url(): string };
+    type Root = Window & { context(): { waitForEvent(name: 'page', which?: (one: Window) => boolean): Promise<Window> } };
+    for (const limit of ['only', 'address'] as const) for (const how of ['', 'noopener']) for (const when of ['at once', 'later']) {
+      const guarded = await session.tab({ pid: process.pid });
+      const kept = Promise.withResolvers<string>();
+      const hear = (address: string) => { if (!address.endsWith('/favicon.ico')) kept.resolve(new URL(address).pathname); };
+      await guarded.guard(async (address) => limit !== 'address' || !address.startsWith(elsewhere), hear,
+        limit === 'only' ? { opens: (address) => address.startsWith(origin) || address === 'about:blank', kept: hear } : undefined);
+      await guarded.open(`${origin}/`);
+      const page = guarded.scriptPage() as Root;
+      const path = `/orphan-${limit}-${how || 'opener'}-${when.replace(' ', '-')}`;
+      const opens = page.context().waitForEvent('page');
+      await page.evaluate(`window.first = window.open('/hours')`);
+      const first = await opens;
+      await first.waitForLoadState();
+      if (when === 'at once') {
+        await first.evaluate(`window.open('${elsewhere}${path}', '_blank', '${how}'); window.close()`).catch(() => { /* it closes itself */ });
+      } else {
+        const next = page.context().waitForEvent('page');
+        const gone = first.waitForEvent('close');
+        await first.evaluate(`window.open('/rules', '_blank', '${how}'); window.close()`).catch(() => { /* it closes itself */ });
+        const second = await next;
+        await second.waitForLoadState();
+        await gone;
+        await second.evaluate(`location.href = '${elsewhere}${path}'`);
+      }
+      assert.equal(await kept.promise, path);
+      await guarded.close();
+    }
+    // What a window asks and connects to, once the one that opened it has closed at once.
+    for (const how of ['', 'noopener']) {
+      const guarded = await session.tab({ pid: process.pid });
+      const kept: string[] = [];
+      await guarded.guard(async (address) => !address.startsWith(elsewhere.replace('http', 'ws')) && !address.startsWith(elsewhere), (address) => { kept.push(new URL(address).pathname); });
+      await guarded.open(`${origin}/`);
+      const page = guarded.scriptPage() as Root;
+      const opens = page.context().waitForEvent('page');
+      await page.evaluate(`window.first = window.open('/hours')`);
+      const first = await opens;
+      await first.waitForLoadState();
+      const next = page.context().waitForEvent('page', (one: Window) => one !== first && one.url().endsWith('/rules'));
+      await first.evaluate(`window.open('/rules', '_blank', '${how}'); window.close()`).catch(() => { /* it closes itself */ });
+      const second = await next;
+      await second.waitForLoadState();
+      await second.evaluate(`fetch('${elsewhere}/orphan-asks').catch(() => {})`);
+      await second.evaluate(`new Promise((done) => { const socket = new WebSocket('${elsewhere.replace('http', 'ws')}/orphan-socket'); socket.onclose = socket.onopen = done; })`);
+      assert.deepEqual(kept.filter((one) => one !== '/favicon.ico').sort(), ['/orphan-asks', '/orphan-socket'], how || 'with its opener');
+      await guarded.close();
+    }
+    assert.deepEqual(reachedElsewhere!.slice(before).map((hit) => hit.path).filter((path) => path !== '/favicon.ico'), []);
   });
   if (side === 'real') test('real browser: a tab that closes takes the windows that it opened, one that is not yet reported too', async () => {
     await ready();
@@ -520,6 +679,7 @@ contract('real', async () => {
   profileIn(home, 'p');
   const server = await serve(village);
   server.lead('/api/hop', `${server.elsewhere}/taken`);
+  server.lead('/sends-on', `${server.elsewhere}/taken`);
   server.lead('/api/moved-for-good', `${server.elsewhere}/taken`, 301);
   server.lead('/api/post-away', `${server.elsewhere}/posted`, 307);
   server.lead('/api/away-and-back', `${server.elsewhere}/back`);

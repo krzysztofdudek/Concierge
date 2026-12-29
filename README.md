@@ -88,6 +88,16 @@ On the laptop it names who may ask, and for which profiles:
 
 `look`, `requests`, `check`, `ask`, `run` and `scripts` work from there. The results are written there. Cookies and tokens stay on the laptop. From there Concierge only reads: it takes no `--reads`, runs only scripts that already lie on the laptop, and refuses addresses of the laptop itself and of private networks. These limits stop mistakes. They are no wall against somebody who means harm, so give a profile only to a computer that you trust with what its pages show.
 
+`may` in the entry of a computer narrows what it can ask: which sites `look`, `requests`, `check` and `ask` open, redirects and clicks included, and which scripts `run` starts, with which arguments.
+
+```json
+{ "computers": { "attic": { "ssh": "attic", "profiles": ["garden"],
+    "may": { "sites": ["https://garden.example", "https://*.files.example"],
+             "scripts": { "new-tools": ["days"], "read-list": [] } } } } }
+```
+
+The sites do not hold for a script, which opens what you or your agent wrote into it, nor for what a page loads for itself.
+
 ## What it will not do
 
 - **It reads unless you said yes.** A change goes through `write`. Elsewhere a click that would send something to the site is held back, unless the agent says that the request only reads. This stops a mistake. It does not stop an agent that wants to get round it.

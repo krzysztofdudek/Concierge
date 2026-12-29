@@ -31,6 +31,16 @@ function contract(side: string, make: (t: TestContext) => Side) {
     await empty.remove();
     await assert.rejects(read(join(empty.path, 'result.json')).then((text) => { if (text === 'undefined') throw new Error('gone'); }));
   });
+  test(`${side} results: what a folder wrote is taken back, and nothing else that lies in it`, async (t) => {
+    const { results, named } = make(t);
+    await (await results.folder('x', named)).write('before.txt', asItIs('mine'));
+    const folder = await results.folder('x', named);
+    await folder.write('page.txt', asItIs('text'));
+    await folder.takeBack();
+    assert.deepEqual(await folder.names(), ['before.txt']);
+    await folder.write('result.json', asItIs('{}'));
+    assert.deepEqual(await folder.names(), ['before.txt', 'result.json']);
+  });
   test(`${side} results: two runs of the same name in the same second get a folder each`, async (t) => {
     const { results } = make(t);
     const paths = [];

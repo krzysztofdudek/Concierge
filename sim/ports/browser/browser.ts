@@ -1,9 +1,9 @@
 // The simulated browser knows pages, tabs, cookies of the session, requests and clicks, and no more.
-import type { Answered, Ask, Browser, Heard, Listener, Session, Tab } from '../../../src/browser/ports/browser.ts';
+import type { Answered, Ask, Browser, Heard, Listener, Only, Session, Tab } from '../../../src/browser/ports/browser.ts';
 import type { Computer, Question, SimBrowser, SimTab } from '../computer.ts';
 import { answer, render, type Element, type Page, type Response, type Sends } from './site.ts';
 
-type Ran = { address: string; page: Page | null; member: boolean; scrolled: boolean };
+type Ran = { address: string; page: Page | null; member: boolean; scrolled: boolean; led?: Map<string, string> };
 
 export function simulatedBrowser(computer: Computer, pid: number): Browser {
   const profileOf = (name: string) => computer.profiles.get(name) ?? computer.profiles.set(name, { cookies: new Map(), state: null }).get(name)!;
@@ -126,6 +126,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   let allows: (method: string, address: string) => boolean = () => true;
   const held: Heard[] = [];
   let fence: { allows(address: string): Promise<boolean>; kept(address: string, page: boolean): void } | null = null;
+  let only: Only | undefined;
 
   const there = async (operation?: string) => {
     await computer.gate(pid, operation);
@@ -135,7 +136,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
   const cookies = () => computer.profiles.get(browser.profile)!.cookies;
   const cookieOf = (address: string) => cookies().get(originOf(address));
 
-  function heard(address: string, sends: Sends, sent: { navigation?: boolean; first?: string; site?: string | null; dull?: boolean; body?: string }): Heard {
+  function heard(address: string, sends: Sends, sent: { navigation?: boolean; first?: string; site?: string | null; dull?: boolean; body?: string; foreign?: boolean }): Heard {
     const headers: Record<string, string> = { accept: '*/*', 'user-agent': 'Simulated', ...(cookieOf(address) ? { cookie: cookieOf(address)! } : {}), ...sends.headers };
     return {
       id: ++ids,
@@ -143,6 +144,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       address,
       dull: sent.dull ?? false,
       navigation: sent.navigation ?? false,
+      foreign: sent.foreign ?? false,
       first: sent.first ?? address,
       site: sent.site === undefined ? originOf(now.address) : sent.site,
       headerNames: () => Object.keys(headers).filter((name) => name !== 'cookie'),
@@ -184,12 +186,21 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     return { request, response };
   }
 
+  /** The page that the made-up site, or its sibling, shows at an address. */
+  const pageAt = (address: string): Page | null => {
+    const { origin, pathname } = new URL(address);
+    const route = origin === computer.origin || origin === computer.sibling ? computer.site.routes[pathname] : undefined;
+    return route && 'page' in route ? route.page : null;
+  };
+  const isForeign = (address: string) => !!only && /^https?:/i.test(address) && !only.opens(address);
   const frames = (page: Page, base: string): { address: string; page: Page }[] => page.elements.flatMap((element) => {
     if (!('frame' in element) || !element.shown) return [];
-    const route = computer.site.routes[element.frame];
-    return route && 'page' in route ? [{ address: new URL(element.frame, base).href, page: route.page }] : [];
+    const address = (element.name && now.led?.get(element.name)) || new URL(element.frame, base).href;
+    const inner = pageAt(address);
+    return inner ? [{ address, page: inner }] : [];
   });
-  const shownPages = () => (now.page ? [{ address: now.address, page: now.page }, ...frames(now.page, now.address)] : []);
+  const allPages = () => (now.page ? [{ address: now.address, page: now.page }, ...frames(now.page, now.address)] : []);
+  const shownPages = () => allPages().filter(({ address }, at) => !at || !isForeign(address));
 
   async function load(address: string, sends: Sends) {
     const full = new URL(sends.path, address).href;
@@ -209,6 +220,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     let at = address;
     let how = sends;
     for (let hop = 0; hop < 5; hop++) {
+      if (only && !only.opens(at)) { only.kept(at); return { came: false, why: 'net::ERR_BLOCKED_BY_CLIENT' }; }
       const { response, kept } = await send(at, how, { navigation: true, first: address, site: originOf(now.address) });
       if (kept) return { came: false, why: 'net::ERR_BLOCKED_BY_CLIENT' };
       if (!response) return { came: true };
@@ -216,7 +228,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       if (next) { at = new URL(next, at).href; how = { method: 'GET', path: at }; continue; }
       now = { address: at, page: response.page ?? null, member: response.member, scrolled: false };
       tab.address = at;
-      for (const frame of response.page ? frames(response.page, at) : []) await send(frame.address, { method: 'GET', path: frame.address });
+      for (const frame of response.page ? frames(response.page, at) : []) await send(frame.address, { method: 'GET', path: frame.address }, { foreign: isForeign(frame.address) });
       const still = () => mine === navigations;
       for (const one of response.page?.loads ?? []) if (still()) await load(at, one);
       for (const one of response.page?.worker ?? []) if (still()) await send(new URL(one.path, at).href, one, { site: null });
@@ -224,6 +236,8 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
         await there('load');
         for (const one of response.page.late) if (still()) await load(at, one);
       }
+      // As a script of the page that sends it on.
+      if (response.page?.goes && still()) await go(new URL(response.page.goes, at).href);
       return { came: true };
     }
     return { came: false, why: 'net::ERR_TOO_MANY_REDIRECTS' };
@@ -244,7 +258,15 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     await there('click');
     const found = now.page?.elements.find((element) => ('link' in element || 'button' in element) && words(element, now.member).toLowerCase().includes(text.toLowerCase()));
     if (!found) return false;
-    if ('link' in found) await go(new URL(found.to, now.address).href);
+    if ('link' in found && found.into) {
+      const to = new URL(found.to, now.address).href;
+      // A frame that a click leads away is held as the page itself is.
+      if (isForeign(to)) only!.kept(to);
+      else {
+        await send(to, { method: 'GET', path: to });
+        (now.led ??= new Map()).set(found.into, to);
+      }
+    } else if ('link' in found) await go(new URL(found.to, now.address).href);
     else if ('button' in found) await send(new URL(found.sends.path, now.address).href, found.sends);
     return true;
   }
@@ -266,7 +288,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     ? { text: '', bytes: raw ?? new TextEncoder().encode(body) }
     : { text: raw ? new TextDecoder().decode(raw) : body });
 
-  async function ask({ address, method, headers, body, credentials, mode, as, mayCarry }: Ask) {
+  async function ask({ address, method, headers, body, credentials, mode, as, mayCarry, mayGo }: Ask) {
     await there('ask');
     const answeredWith = question(address);
     let [at, verb, data] = [address, method, read(body)];
@@ -280,6 +302,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       if (cross && mode === 'same-origin') return { came: false as const, why: 'the request may not leave the site' };
       const given = away ? {} : headers;
       const sent = credentials === 'include' || !cross ? given : { ...given, cookie: '' };
+      if (mayGo && !mayGo(at)) return { came: false as const, why: 'not asked' };
       const { response } = await send(at, { method: verb, path: at, headers: sent }, data === undefined ? {} : { body: data });
       if (!response) return { came: false as const, why: 'held back' };
       const next = response.headers.location;
@@ -300,6 +323,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     let [at, verb, data] = [address, method, read(body)];
     for (let hop = 0; hop < 5; hop++) {
       const sent = hop > 0 && !carries(at) ? {} : credentials === 'include' ? headers : { ...headers, cookie: '' };
+      if (only && !only.opens(at)) { only.kept(at); return { came: false as const, why: 'kept back' }; }
       const { response, kept } = await send(at, { method: verb, path: at, headers: sent }, { ...(data === undefined ? {} : { body: data }), quiet: true, direct: true });
       if (kept) { fence!.kept(at, false); return { came: false as const, why: 'kept back' }; }
       if (!response) return { came: false as const, why: 'held back' };
@@ -352,7 +376,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
     },
     address: () => now.address,
     async title() { await there(); return now.page?.title ?? ''; },
-    async text() { await there(); return { text: textOf(), missing: [] }; },
+    async text() { await there(); return { text: textOf(), missing: [], others: allPages().length > shownPages().length }; },
     async html() { await there(); return now.page ? render(now.page, now.member) : ''; },
     async picture() { await there('picture'); return new TextEncoder().encode(`a picture of ${now.address}`); },
     async asksPassword() { await there(); return shownPages().some(({ page }) => page.elements.some((element) => 'password' in element)); },
@@ -367,6 +391,7 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       const answeredWith = question(address);
       let at = address;
       for (let hop = 0; hop < 5; hop++) {
+        if (only && !only.opens(at)) return { came: false, why: `${at} is not asked` };
         const { response } = await send(at, { method: 'GET', path: at }, { quiet: true });
         const next = response?.headers.location;
         if (!response) break;
@@ -395,9 +420,10 @@ function tabOf(computer: Computer, pid: number, browser: SimBrowser, tab: SimTab
       allows = allowed;
       return { arm: () => { armed = true; }, held: () => held, stop: async () => { armed = false; } };
     },
-    async guard(allows, kept) {
+    async guard(allows, kept, held) {
       await there();
       fence = { allows, kept };
+      only = held;
     },
     scriptPage,
     async gone() {

@@ -9,6 +9,8 @@ export type ResultFolder = {
   /** Null where there is no such file. */
   read(name: string): Promise<string | null>;
   remove(): Promise<void>;
+  /** Removes the files that were written by this folder, and no other. */
+  takeBack(): Promise<void>;
 };
 
 export type Results = {

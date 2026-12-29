@@ -11,7 +11,7 @@ import type { Areas } from './browser/ports/areas.ts';
 import type { Browser } from './browser/ports/browser.ts';
 import type { Profiles } from './browser/ports/profiles.ts';
 import type { Queue } from './browser/ports/queue.ts';
-import { isElsewhere } from './far/domain/computers.ts';
+import { computersOf, isElsewhere } from './far/domain/computers.ts';
 import type { Program } from './shared/ports/program.ts';
 import type { Line, Wire } from './far/ports/wire.ts';
 import { listen } from './far/use-cases/listen.ts';
@@ -41,8 +41,8 @@ import type { Results } from './shared/ports/results.ts';
 export type Ports = { clock: Clock; results: Results; profiles: Profiles; queue: Queue; browser: Browser; library: Library; areas: Areas; folder: string; wire: Wire; program: Program; memory: Memory; plans: Plans; schedules: ScheduleMemory };
 
 /** The application of one command: its ports are made for it, so the queue and the browser know whose tabs and place are whose. */
-export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false, print: (line: Safe) => void = () => {}) {
-  const command: Command & { results: Results; library: Library; areas: Areas; folder: string; memory: Memory; plans: Plans } = { ...ports, say, tabs: new Set(), turns: new Set(), ...(limited ? { fence: makeFence(ports.browser) } : {}) };
+export function makeApp(ports: Ports, say: (line: Safe) => void, limits: { sites: string[] | null; scripts: string[] | null } | null = null, print: (line: Safe) => void = () => {}) {
+  const command: Command & { results: Results; library: Library; areas: Areas; folder: string; memory: Memory; plans: Plans } = { ...ports, say, tabs: new Set(), turns: new Set(), ...(limits ? { fence: makeFence(ports.browser, limits.sites), ...(limits.scripts ? { mayRun: limits.scripts } : {}) } : {}) };
   /** What a quiet profile's command ends with names nothing that it keeps to itself. */
   const quieted = async (work: () => Promise<Outcome>): Promise<Outcome> => {
     try {
@@ -76,6 +76,11 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limited = false
     async away() {
       const read = await ports.program.settings();
       return 'config' in read && isElsewhere(read.config);
+    },
+    /** Whether `config.json` limits a computer by `may`. */
+    async limitsUnsaid() {
+      const read = await ports.program.settings();
+      return 'config' in read && computersOf(read.config).computers.some((one) => one.may !== null);
     },
     areaProfile: () => areaProfile(command),
     send: (sent: Sent) => send(far, sent),

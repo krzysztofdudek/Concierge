@@ -5,6 +5,7 @@ import { isPlainName } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import { withoutFolders, withoutPaths, withoutPathsInMissing } from '../domain/folders.ts';
 import { computersOf, scheduled, type Computer } from '../domain/computers.ts';
+import type { May } from '../../shared/domain/may.ts';
 import { argvOf, partsOf, type Parts } from '../domain/parts.ts';
 import { BEAT, COMPUTER, FOLDER, older, PIECE, SILENT, WIRE } from '../domain/talk.ts';
 import type { Program, Running } from '../../shared/ports/program.ts';
@@ -25,6 +26,15 @@ const TICK = 1000;
 const AWAY = 10 * 60_000;
 /** How long a command has to end after it was told to. */
 const GRACE = 5000;
+/** How long a file that is just being saved is given before it is read again. */
+const SAVING = 500;
+
+/** What `status` on the asking computer says of `may`. */
+function allowed({ sites, scripts }: May): string {
+  const opens = sites?.length ? `look, requests, check and ask on ${sites.join(', ')}` : 'no look, requests, check or ask';
+  const runs = Object.entries(scripts).map(([name, args]) => `${name} (${args.length ? args.map((one) => `--${one}`).join(' ') : 'no argument'})`);
+  return `; it may: ${opens}; ${runs.length ? `run and list ${runs.join(', ')}` : 'run no script'}`;
+}
 
 const base64 = (bytes: Uint8Array): string => {
   let text = '';
@@ -57,6 +67,15 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
     if (trouble !== lastSaid && trouble) say(safe`${trouble}`);
     lastSaid = trouble;
     computers = listed;
+    return 'broken' in read ? read.broken : null;
+  }
+
+  /** `config.json` for one ask, with a second look at one that cannot be read; what is wrong with it, or null. */
+  async function current(): Promise<string | null> {
+    if ((await settings()) === null) return null;
+    const until = clock.now() + SAVING;
+    await clock.wait(() => false, until);
+    return settings();
   }
 
   function halt(job: Job) {
@@ -91,15 +110,29 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
 
   const folders = [program.places.home, program.places.user];
 
+  const answer = (line: Line, id: number, code: number, why: string) => {
+    line.send({ t: 'out', id, to: code ? 'err' : 'out', line: why });
+    line.send({ t: 'end', id, code });
+  };
+  const nothing = (broken: string) => `the computer with the browser lets this one ask nothing, its entry in config.json there is broken: ${broken}`;
+  const unread = (why: string) => `the computer with the browser lets this one ask nothing while its config.json cannot be read: ${withoutPaths(why, folders)}`;
+  const refuseAll = (line: Line, id: number, broken: string) => answer(line, id, 2, `concierge: ${nothing(broken)}`);
+
   async function work(link: Link, line: Line, id: number, parts: Parts, wait: unknown, job: Job) {
+    if (job.stopped) return;
+    say(safe`${link.computer.name} asks: ${parts.command}${parts.profile === null ? safe`` : safe` (${parts.profile})`}`);
+    // The limits as they are now: what was taken out of them is gone for this ask.
+    const unreadable = await current();
+    if (job.stopped) return;
+    if (unreadable !== null) return answer(line, id, 2, `concierge: ${unread(unreadable)}`);
     const scratch = await program.scratch();
     const scrubbed = (text: string) => withoutFolders(text.replaceAll(scratch.path, FOLDER), folders);
     try {
       if (job.stopped) return;
-      say(safe`${link.computer.name} asks: ${parts.command}${parts.profile === null ? safe`` : safe` (${parts.profile})`}`);
-      // The list as it is now: a profile taken out of it is gone for the next ask.
-      const profiles = computers.find((one) => one.name === link.computer.name)?.profiles ?? [];
-      job.running = program.start(argvOf(parts, { profiles, out: scratch.path, wait }), (to, text) => line.send({ t: 'out', id, to, line: to === 'err' ? withoutPaths(scrubbed(text), folders) : scrubbed(text) }));
+      const now = computers.find((one) => one.name === link.computer.name);
+      const may = now?.may ?? null;
+      if (typeof may === 'string') return refuseAll(line, id, may);
+      job.running = program.start(argvOf(parts, { profiles: now?.profiles ?? [], may, out: scratch.path, wait }), (to, text) => line.send({ t: 'out', id, to, line: to === 'err' ? withoutPaths(scrubbed(text), folders) : scrubbed(text) }));
       const code = await job.running.done;
       say(safe`${parts.command} of ${link.computer.name} ended ${code}`);
       if (!job.stopped) for (const { name, data } of await scratch.files()) {
@@ -134,11 +167,17 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
       if (!link.toldTaken) say(safe`another "concierge serve" took over ${link.computer.name}: this one comes back to it in ten minutes`);
       link.toldTaken = true;
     } else if (message.t === 'ask' && link.ready && typeof id === 'number' && !link.jobs.has(id)) {
-      const end = (code: number, why: string) => {
-        line.send({ t: 'out', id, to: code ? 'err' : 'out', line: why });
-        line.send({ t: 'end', id, code });
-      };
-      if (message.command === 'status') return end(0, `works: ${COMPUTER} answers; this computer may use: ${link.computer.profiles.join(', ')}`);
+      const end = (code: number, why: string) => answer(line, id, code, why);
+      if (message.command === 'status') {
+        const said: Promise<void> = current().then((unreadable) => {
+          const { may, profiles } = computers.find((one) => one.name === link.computer.name) ?? link.computer;
+          const why = unreadable !== null ? unread(unreadable) : typeof may === 'string' ? nothing(may) : null;
+          if (why !== null) line.send({ t: 'end', id, code: 1, why });
+          else end(0, `works: ${COMPUTER} answers; this computer may use: ${profiles.join(', ')}${may ? allowed(may as May) : ''}`);
+        }).then(() => { running.delete(said); });
+        running.add(said);
+        return;
+      }
       const parts = partsOf(message);
       if (!parts) return end(2, 'concierge: this is no command for another computer');
       const job: Job = { stopped: false, finished: false, running: null };

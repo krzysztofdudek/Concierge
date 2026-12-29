@@ -9,7 +9,7 @@ import { fault } from '../../shared/domain/fault.ts';
 import { done, failed, isRefusal, refuse, type Outcome, type Refusal } from '../../shared/domain/refusal.ts';
 import { safe, safeHtml, safeJson, safeText, safeUrl, sitesOnly, type Safe } from '../../shared/domain/secrets.ts';
 import type { Results } from '../../shared/ports/results.ts';
-import { click, holdOf } from './page.ts';
+import { ANOTHERS, click, holdOf } from './page.ts';
 import { scrollThrough } from '../../browser/use-cases/scroll.ts';
 
 export type Asking = { like?: string; click?: string[]; reads?: string[]; out?: string; wait?: number };
@@ -31,7 +31,8 @@ export async function ask(command: Command & { results: Results }, name: string,
 
   let result = await withTab(command, name, 'ask', options.wait, async (tab): Promise<Safe[] | Refusal> => {
     const sent: Heard[] = [];
-    const listened = tab.listen({ asked: (request) => sent.push(request) });
+    let others = false;
+    const listened = tab.listen({ asked: (request) => { if (request.foreign) others = true; else sent.push(request); } });
     const seen = watch(tab);
     const hold = await holdOf(tab, reads);
     const pace = makePace(command.clock, command.say);
@@ -44,7 +45,7 @@ export async function ask(command: Command & { results: Results }, name: string,
         stopped = (await click(tab, text)) ?? seen.refusal();
       }
       if (stopped) return stopped;
-      for (const one of hold.held()) command.say(safe`held back: ${one.method} ${quiet ? sitesOnly(one.address) : safeUrl(one.address)}`);
+      for (const one of hold.held()) command.say(one.foreign ? safe`held back: ${ANOTHERS}` : safe`held back: ${one.method} ${quiet ? sitesOnly(one.address) : safeUrl(one.address)}`);
       const answer = await call({ tab, seen, sent, pace, fence: command.fence }, address, like === undefined ? { credentials: sameSite(tab.address(), address) ? 'include' : 'same-origin' } : { like });
       if ('no' in answer) return answer.no;
       const type = (answer.headers['content-type'] ?? '').split(';')[0] ?? '';
@@ -55,6 +56,7 @@ export async function ask(command: Command & { results: Results }, name: string,
     } finally {
       pace.close();
       listened();
+      if (others) missing.push(safe`what was asked for of a frame of another site`);
       missing.push(...seen.missing);
       seen.stop();
       await hold.stop();
@@ -71,6 +73,7 @@ export async function ask(command: Command & { results: Results }, name: string,
     result = await quietly(command, result);
     missing.unshift(result.why);
   }
+  if (command.barred) { await folder.takeBack(); got.length = 0; }
   await leave();
   const err = [safe`written: ${folder.path}`];
   return isRefusal(result) ? failed(result, [], err) : done(result, err);

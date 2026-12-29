@@ -63,7 +63,7 @@ test('requests, look and ask of a quiet profile write no address, argument or ti
 
 test('a command from another computer is refused without the address for a quiet profile', async () => {
   const world = await quiet();
-  const refused = await world.run('look', 'home', 'http://localhost/private-folder', '--asked-from-far', 'home', '--out', 'far');
+  const refused = await world.run('look', '--asked-from-far', 'home', 'home', 'http://localhost/private-folder', '--out', 'far');
   assert.equal(refused.code, 2);
   assert.doesNotMatch(refused.err, /private-folder/);
 });
