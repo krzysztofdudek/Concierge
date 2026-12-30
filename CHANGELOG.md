@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0 (2026-12-30)
+
+### For the agent that updates
+- **Why:** A computer in OrbStack is connected only with `there` in its entry from now on. A version before 0.6.0 does not know `there` and connects all the same (0.5.0 then lets that computer ask nothing), so the program comes first and the setting after it. A `concierge serve` that was started before the update runs the old code.
+- **Do:** Update Concierge. Stop `concierge serve`. For a computer in OrbStack, or one that a connection would start, add `there` to its entry in `config.json`: a command with its arguments that ends with 0 while it runs and does not start it. Start `concierge serve` again.
+- **Only when:** `config.json` on this computer names `computers`.
+- **Restarts:** `concierge serve`. The browsers keep running and keep their sign-ins. A command that another computer had running through it ends and has to be asked again.
+- **Check:** `concierge status` begins with `concierge 0.6.0` and names each computer as connected or off. In the first minute after the start it may still say `not connected`.
+
+### Added
+
+- `there`, in the entry of a computer in `config.json`, is a command that says whether that computer runs. `concierge serve` connects only after it ended with 0. While the computer is off, `status` says so and ends as it would without that computer. After a connection ends, it takes a minute or more until the computer is connected again.
+- `"needs": "attic"` in a schedule: while the attic is off, the run is left out without a fault and without an alarm. It runs once when the attic is back. `schedules` says `waits: attic is off`.
+
+### Changed
+
+- A computer in OrbStack is not connected without `there`, because connecting would start it. `status` then ends with 1 and says what to add. The log of `serve` says it too.
+- A computer whose entry holds a key that is not known is not connected until you mend the entry, unless it has a `there`. Before, it was connected and could ask nothing.
+
 ## 0.5.0 (2026-12-29)
 
 ### For the agent that updates

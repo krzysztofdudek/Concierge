@@ -12,6 +12,7 @@ import { diskScheduleMemory } from './schedules/adapters/memory/disk.ts';
 import { diskPlans } from './scripts/adapters/plans/disk.ts';
 import { diskMemory } from './scripts/adapters/memory/disk.ts';
 import { diskLibrary } from './scripts/adapters/library/disk.ts';
+import { systemPresence } from './shared/adapters/presence/system.ts';
 import { systemClock } from './shared/adapters/clock/system.ts';
 import { diskResults } from './shared/adapters/results/disk.ts';
 
@@ -33,6 +34,7 @@ function ports(): Ports {
     areas: diskAreas(homedir()),
     folder: process.cwd(),
     wire: sshWire({ home, env: process.env }),
+    presence: systemPresence({ clock, env: process.env }),
     program: localProgram({ home, user: homedir(), command: [process.execPath, process.argv[1]!], clock, env: process.env, startOf }),
   };
 }

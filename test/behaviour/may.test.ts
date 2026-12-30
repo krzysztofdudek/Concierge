@@ -157,17 +157,16 @@ test('status on the asking computer says which commands, sites and scripts it ma
 });
 
 test('a may that cannot be read lets that computer ask nothing, and serve and status on both computers say why', async () => {
-  for (const [may, why, key] of [
+  for (const [may, why] of [
     [{ sites: 'http://tools.hollowmere.example' }, /"sites" is not a list/],
     [{ sites: ['*'] }, /"sites" holds "\*"/],
     [{ sites: [village.origin], script: {} }, /holds "script"/],
     [{ scripts: { count: true } }, /needs the list/],
     [{ scripts: { count: ['out'] } }, /flag of Concierge/],
     [null, /is not an object/],
-    [{}, /to be written "may"/, 'May'],
-  ] as [unknown, RegExp, string?][]) {
+  ] as [unknown, RegExp][]) {
     const two = await openTwo(village);
-    limit(two, may, key);
+    limit(two, may);
     const serving = await two.serve();
     assert.match(serving.err, why);
     for (const argv of [['look', 'garden', at('/')], ['scripts', 'garden'], ['run', 'garden', 'mark', '--tag=a']]) {
@@ -274,8 +273,9 @@ test('while config.json cannot be read, no ask from another computer is done, an
 
 test('a key that the entry of a computer does not know lets it ask nothing, and the key is named', async () => {
   for (const key of ['may ', 'restrict', 'profile', 'May']) {
-    const two = await openTwo(village);
-    limit(two, { sites: [village.origin] }, key);
+    // With a `there` that can be read: without one such an entry is not connected at all.
+    const two = await openTwo(village, { there: true });
+    two.laptop.computer.config = { ...two.laptop.computer.config as object, computers: { attic: { ssh: 'attic', profiles: ['garden'], there: ['runs', 'attic'], [key]: { sites: [village.origin] } } } };
     const serving = await two.serve();
     assert.ok(serving.err.includes(`"${key}"`), serving.err);
     const ran = await two.run('look', 'garden', partner);

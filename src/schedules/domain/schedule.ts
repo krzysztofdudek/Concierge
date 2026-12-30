@@ -1,7 +1,8 @@
 /** When a schedule runs, what is a fault and when an alarm goes out: plain data and a moment given to it. */
+import { thereOf } from '../../shared/domain/presence.ts';
 
 export type Window = { days: number[]; from: number; to: number };
-export type Schedule = { name: string; profile: string; script: string; args: Record<string, string | number | boolean>; every: number; everyText: string; between: Window | null; betweenText: string };
+export type Schedule = { name: string; profile: string; script: string; args: Record<string, string | number | boolean>; every: number; everyText: string; between: Window | null; betweenText: string; needs: { name: string; there: string[] } | null };
 export type Settings = { schedules: Schedule[]; alarm: string[] | null; problems: string[] };
 
 export const BUSY_WAIT_MIN = 2;
@@ -48,7 +49,8 @@ export function settingsOf(config: unknown): Settings {
   if (schedules === undefined) return found;
   if (!object(schedules)) return { ...found, problems: [...found.problems, '"schedules" in config.json is not a list by name'] };
   for (const [name, one] of Object.entries(schedules)) {
-    const { profile, script, args = {}, every, between } = object(one) ? one : {};
+    const { profile, script, args = {}, every, between, needs } = object(one) ? one : {};
+    const there = typeof needs === 'string' ? thereOf(config, needs) : null;
     const wrong = (what: string) => found.problems.push(`the schedule "${name}" ${what}`);
     const [, count, unit = ''] = /^(\d+)([mhd])$/.exec(typeof every === 'string' ? every : '') ?? [];
     const window = between === undefined ? null : windowOf(typeof between === 'string' ? between : '');
@@ -57,7 +59,8 @@ export function settingsOf(config: unknown): Settings {
     else if (!Number(count)) wrong('needs "every": a number with m, h or d, such as "5m"');
     else if (between !== undefined && !window) wrong('has a "between" that is not like "Mon-Fri 06:00-18:00"');
     else if (!object(args) || !Object.entries(args).every(([key, value]) => /^\w[\w.-]*$/.test(key) && !RESERVED.includes(key) && ['string', 'number', 'boolean'].includes(typeof value))) wrong(`has "args" that are not plain names with plain values, or use one of ${RESERVED.join(', ')}`);
-    else found.schedules.push({ name, profile, script, args: args as Schedule['args'], every: Number(count) * UNITS[unit]!, everyText: every as string, between: window, betweenText: (between as string | undefined) ?? '' });
+    else if (needs !== undefined && !there) wrong('has a "needs" that is not the name of a computer under "computers" with a "there"');
+    else found.schedules.push({ needs: there ? { name: needs as string, there } : null, name, profile, script, args: args as Schedule['args'], every: Number(count) * UNITS[unit]!, everyText: every as string, between: window, betweenText: (between as string | undefined) ?? '' });
   }
   return found;
 }

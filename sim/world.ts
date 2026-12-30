@@ -21,6 +21,7 @@ import { simulatedPlans } from './ports/scripts/plans.ts';
 import { simulatedMemory } from './ports/scripts/memory.ts';
 import { simulatedLibrary } from './ports/scripts/library.ts';
 import { simulatedClock } from './ports/shared/clock.ts';
+import { simulatedPresence } from './ports/shared/presence.ts';
 import { simulatedResults } from './ports/shared/results.ts';
 
 export type WorldDescription = { name: string; site: Site; origin: string; elsewhere: string; sibling: string; secrets: readonly string[];
@@ -100,6 +101,7 @@ export async function openWorld({ description, firstDay = FIRST_DAY, saved, prof
     folder: computer.folder,
     wire: simulatedWire(computer, pid, net, stdio),
     program: simulatedProgram(computer, pid),
+    presence: simulatedPresence(computer, pid, net),
   });
 
   function run(argv: readonly string[], { stdio = null as Line | null, heard = null as null | ((to: 'out' | 'err', line: string) => void) } = {}): Command {

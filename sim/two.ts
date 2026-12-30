@@ -10,21 +10,27 @@ export type TwoMove =
   | { attic: Move }
   | { laptop: Move }
   | { line: 'cut' | 'silent' | 'back' }
+  /** The attic is switched off or on. Going down, its `there` still says yes for twenty seconds. */
+  | { power: 'off' | 'going' | 'on' }
   | { lid: 'shut' | 'open' }
   | { later: number };
 
 /** What only the profile that is not in the list holds. */
 const NOT_LISTED = 'only-for-home';
 
-export async function openTwo(description: WorldDescription, { may = ['garden'], profiles = ['garden', 'home'] } = {}) {
+export const GOING_MS = 20_000;
+
+export async function openTwo(description: WorldDescription, { may = ['garden'], profiles = ['garden', 'home'], there = false, starts = false } = {}) {
   const net = makeNet();
   const laptop = await openWorld({ description, net, profiles });
   const attic = await openWorld({ description, net, profiles: [] });
   laptop.computer.called = 'laptop';
   attic.computer.called = 'attic';
-  laptop.computer.config = { computers: { attic: { ssh: 'attic', profiles: may } }, profiles: { home: { scripts: '/made-up/home-scripts' } } };
+  laptop.computer.config = { computers: { attic: { ssh: 'attic', profiles: may, ...(there ? { there: ['runs', 'attic'] } : {}) } }, profiles: { home: { scripts: '/made-up/home-scripts' } } };
   attic.computer.config = { browser: 'elsewhere' };
   attic.takesSsh('attic');
+  const host = net.hosts.get('attic')!;
+  host.starts = starts;
   const journal: TwoMove[] = [];
 
   /** Says its tag and saves it, so that an answer shows whose it is. */
@@ -40,7 +46,7 @@ export async function openTwo(description: WorldDescription, { may = ['garden'],
   const tagOf = (command: Command) => command.argv.find((word) => word.startsWith('--tag='))?.slice(6) ?? null;
 
   function broken(): string[] {
-    const found: string[] = [];
+    const found: string[] = net.woken.map((one) => `somebody connected to a computer that was off: ${one}`);
     for (const one of attic.commands) {
       const tag = tagOf(one);
       const out = one.argv[one.argv.indexOf('--out') + 1];
@@ -76,6 +82,14 @@ export async function openTwo(description: WorldDescription, { may = ['garden'],
       if ('hold' in one.laptop) held.add(one.laptop.hold);
       if ('release' in one.laptop) held.delete(one.laptop.release);
       await laptop.move(one.laptop);
+    } else if ('power' in one) {
+      host.off = one.power !== 'on';
+      host.answersUntil = one.power === 'going' ? laptop.computer.now + GOING_MS : 0;
+      // Nothing on it goes on, and its lines end.
+      if (host.off) {
+        for (const [at, command] of attic.commands.entries()) if (command.code === null && !attic.computer.dead.has(command.pid)) await attic.move({ kill: at });
+      }
+      await laptop.move({ later: 0 });
     } else if ('line' in one) {
       if (one.line === 'cut') net.cut();
       else net.silent = one.line === 'silent';
@@ -104,6 +118,8 @@ export async function openTwo(description: WorldDescription, { may = ['garden'],
     /** `serve` on the laptop, connected. */
     async serve() {
       const serving = await laptop.start('serve');
+      // With a `there` the second answer comes half a minute after the first, second by second: a longer step is a sleep.
+      if (there) for (let i = 0; i < 30; i++) await laptop.move({ later: 1000 });
       await serving.says(/connected to attic/);
       return serving;
     },
@@ -132,18 +148,24 @@ const ASKS = (origin: string, n: number): string[][] => {
   ];
 };
 
-export async function madeUpDayOfTwo(two: Two, origin: string, seed: number, moves = 40): Promise<void> {
+/** `switched` says that the attic is switched off and on during the day. */
+export async function madeUpDayOfTwo(two: Two, origin: string, seed: number, moves = 40, { switched = false } = {}): Promise<void> {
   const chance = chanceOf(seed);
   const one = <T>(from: readonly T[]): T => from[chance(from.length)] as T;
   const { laptop, attic } = two;
   const alive = (world: World, verb?: string) => world.commands.flatMap((command, at) => (command.code === null && !world.computer.dead.has(command.pid) && (!verb || command.argv[0] === verb) ? [at] : []));
   const held: string[] = [];
   const serving = () => alive(laptop, 'serve');
+  let off = false;
   await two.move({ laptop: { command: ['serve'] } });
   for (let step = 0; step < moves; step++) {
-    const what = chance(20);
+    const what = chance(switched ? 24 : 20);
     const asking = alive(attic).filter((at) => attic.commands[at]!.argv[0] !== 'listen');
-    if (what === 0 && asking.length) await two.move({ attic: { stop: one(asking) } });
+    if (what >= 20) {
+      const power: 'on' | 'off' | 'going' = off ? 'on' : one(['off', 'going'] as const);
+      off = power !== 'on';
+      await two.move({ power });
+    } else if (what === 0 && asking.length) await two.move({ attic: { stop: one(asking) } });
     else if (what === 1 && asking.length) await two.move({ attic: { kill: one(asking) } });
     else if (what === 2) await two.move({ line: 'cut' });
     else if (what === 3) await two.move({ line: one(['silent', 'back'] as const) });
@@ -153,12 +175,14 @@ export async function madeUpDayOfTwo(two: Two, origin: string, seed: number, mov
     else if (what === 7 && !serving().length && !laptop.computer.asleep) await two.move({ laptop: { command: ['serve'] } });
     else if (what === 8 && !held.length) { held.push(one(['write', 'folder'])); await two.move({ laptop: { hold: held[0]! } }); }
     else if (what === 9 && held.length) await two.move({ laptop: { release: held.pop()! } });
-    else await two.move({ attic: { command: one(ASKS(origin, step)) } });
+    else if (!off) await two.move({ attic: { command: one(ASKS(origin, step)) } });
   }
   // The day ends: everything is well again, and time passes until nobody waits any more.
   if (held.length) await two.move({ laptop: { release: held.pop()! } });
   if (laptop.computer.asleep) await two.move({ lid: 'open' });
   await two.move({ line: 'back' });
+  await two.later(GOING_MS);
+  if (off) await two.move({ power: 'on' });
   if (!serving().length) await two.move({ laptop: { command: ['serve'] } });
   const left = () => alive(attic).map((at) => attic.commands[at]!).filter((command) => command.argv[0] !== 'listen');
   for (let turn = 0; turn < 100 && left().length; turn++) {

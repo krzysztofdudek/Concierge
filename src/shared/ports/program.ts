@@ -14,6 +14,9 @@ export type Scratch = {
   remove(): Promise<void>;
 };
 
+/** Which computers are connected, which are off, and which would be started by a connection and so need a `there`. */
+export type Noted = { connected: string[]; off: string[]; needsThere: string[] };
+
 export type Program = {
   /** What this computer calls itself. */
   name: string;
@@ -24,10 +27,10 @@ export type Program = {
   /** Removes what an earlier `serve` left. */
   clean(): Promise<void>;
   scratch(): Promise<Scratch>;
-  /** Writes down, for `serve`, which computers are connected now. */
-  note(connected: readonly string[]): Promise<void>;
+  /** Writes down, for `serve`, how it stands with the computers now. */
+  note(computers: Noted): Promise<void>;
   /** What the `serve` that runs here wrote down; null when none runs. */
-  noted(): Promise<{ connected: string[] } | null>;
+  noted(): Promise<Noted | null>;
   /** Writes down when the computer with the browser was last heard here. It stays. */
   hear(name: string, at: number): Promise<void>;
   lastHeard(): Promise<{ name: string; at: number } | null>;

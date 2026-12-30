@@ -37,8 +37,9 @@ import { safe, joined, type Safe } from './shared/domain/secrets.ts';
 import { VERSION } from './shared/domain/version.ts';
 import type { Clock } from './shared/ports/clock.ts';
 import type { Results } from './shared/ports/results.ts';
+import type { Presence } from './shared/ports/presence.ts';
 
-export type Ports = { clock: Clock; results: Results; profiles: Profiles; queue: Queue; browser: Browser; library: Library; areas: Areas; folder: string; wire: Wire; program: Program; memory: Memory; plans: Plans; schedules: ScheduleMemory };
+export type Ports = { clock: Clock; results: Results; profiles: Profiles; queue: Queue; browser: Browser; library: Library; areas: Areas; folder: string; wire: Wire; program: Program; presence: Presence; memory: Memory; plans: Plans; schedules: ScheduleMemory };
 
 /** The application of one command: its ports are made for it, so the queue and the browser know whose tabs and place are whose. */
 export function makeApp(ports: Ports, say: (line: Safe) => void, limits: { sites: string[] | null; scripts: string[] | null } | null = null, print: (line: Safe) => void = () => {}) {
@@ -60,7 +61,7 @@ export function makeApp(ports: Ports, say: (line: Safe) => void, limits: { sites
   };
   const far = { ...ports, say, print, lines: new Set<Line>(), stopping: false, keepWhy: (name: string, reason: Safe, said: Safe) => keepReason({ ...command, profile: name }, reason, said) };
   let serving: Promise<Outcome> | null = null;
-  const told = { clock: ports.clock, program: ports.program, schedules: ports.schedules };
+  const told = { clock: ports.clock, program: ports.program, presence: ports.presence, schedules: ports.schedules };
   /** `serve` also starts the scripts of the schedules, until it is stopped. */
   const kept = () => keepSchedules({ ...told, results: ports.results, say, get stopping() { return far.stopping; } });
   /** A fault of a schedule that is open counts as broken. */

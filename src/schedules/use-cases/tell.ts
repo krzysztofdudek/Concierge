@@ -4,12 +4,13 @@ import { joined, safe } from '../../shared/domain/secrets.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import type { Program } from '../../shared/ports/program.ts';
 import type { Memory } from '../ports/memory.ts';
+import type { Presence } from '../../shared/ports/presence.ts';
 import { faultOf, moment, nextRun, resumed, settingsOf, stateOf } from '../domain/schedule.ts';
 import { readState } from './state.ts';
 
-export type Telling = { clock: Clock; program: Program; schedules: Memory };
+export type Telling = { clock: Clock; program: Program; presence: Presence; schedules: Memory };
 
-async function all({ program, schedules }: Telling) {
+async function all({ program, schedules }: Pick<Telling, 'program' | 'schedules'>) {
   const read = await program.settings();
   const settings = 'config' in read ? settingsOf(read.config) : { schedules: [], alarm: null, problems: [read.broken] };
   return { ...settings, state: await readState(schedules) };
@@ -17,6 +18,10 @@ async function all({ program, schedules }: Telling) {
 
 export async function listSchedules(at: Telling): Promise<Outcome> {
   const { schedules, alarm, problems, state } = await all(at);
+  const off = new Set<string>();
+  await Promise.all(schedules.map(async ({ needs }) => {
+    if (needs && (await at.presence.ask({ ssh: needs.name, there: needs.there })).is !== 'there') off.add(needs.name);
+  }));
   const now = at.clock.now();
   const out = schedules.map((schedule) => {
     const last = state.runs[schedule.name];
@@ -28,7 +33,9 @@ export async function listSchedules(at: Telling): Promise<Outcome> {
       safe`    last: ${ran}`,
       fault?.rests
         ? safe`    rests since ${moment(fault.since)} (${fault.code === 3 ? 'signed out' : 'the page refused'}): "concierge schedules resume ${schedule.profile}", or a sign-in, lets it go on`
-        : safe`    next: ${Number.isFinite(next) ? moment(Math.max(next, now)) : 'never'}`,
+        : schedule.needs && off.has(schedule.needs.name)
+          ? safe`    waits: ${schedule.needs.name} is off`
+          : safe`    next: ${Number.isFinite(next) ? moment(Math.max(next, now)) : 'never'}`,
       ...(fault && !fault.rests ? [safe`    a fault is open since ${moment(fault.since)} (ended ${fault.code}); what the run said: ${fault.folder}`] : []),
     ];
     return joined(lines);

@@ -52,6 +52,13 @@ and scripts go to the computer with the browser, and the results are written her
 "concierge serve" runs, and config.json names who may ask, and for which profiles:
   { "computers": { "attic": { "ssh": "attic", "profiles": ["garden"] } } }
 "ssh" is the word typed after ssh; "command" says where concierge lies there, when it is not in the usual places.
+A computer that is switched off and would start when somebody connects, such as a virtual machine, gets "there":
+  "there": ["/home/you/bin/attic-runs"]
+a command with its arguments, run without a shell, that looks whether it runs without starting it, and ends with 0 when
+it does. "serve" runs it before every connection, and after a line has ended it waits half a minute and needs two such
+answers, half a minute apart. Any other end, or none in ten seconds, means not there: it is asked again every half
+minute, "status" says "attic is off" and ends as it would without it. For OrbStack Concierge sees by "ssh -G" that
+connecting starts it, and connects only with a "there". Without "there" every other computer is connected as before.
 There "status" says whether "serve" runs and which computers are connected. On the other computer it says whether
 this one is connected, since when it is not, or what this one needs in its settings while no connection is recorded.
 From there it only reads: no --reads, a script by its name alone, no address of the computer with the browser or of a
@@ -106,6 +113,8 @@ the page is sent again; a GET may be.
   { "schedules": { "new-tools": { "profile": "garden", "script": "new-tools", "args": { "days": 1 },
                                   "every": "5m", "between": "Mon-Fri 06:00-18:00" } },
     "alarm": ["/home/you/bin/tell-an-agent"] }
+With "needs": "attic", a name under "computers" that has a "there", a schedule runs only while that computer is there.
+A run left out is no fault and ends none; "schedules" says "waits: attic is off", and it runs once when it is back.
 One alarm for one fault; it gets the name of the schedule and a folder as its last two words. After signed out or
 refused, the schedules of that profile that asked the same site rest until "schedules resume" or a sign-in.
 

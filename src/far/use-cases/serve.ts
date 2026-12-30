@@ -4,20 +4,25 @@ import { quietProfile } from '../../shared/domain/config.ts';
 import { isPlainName } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import { withoutFolders, withoutPaths, withoutPathsInMissing } from '../domain/folders.ts';
-import { computersOf, scheduled, type Computer } from '../domain/computers.ts';
+import { computersOf, needsThere, scheduled, type Computer } from '../domain/computers.ts';
 import type { May } from '../../shared/domain/may.ts';
 import { argvOf, partsOf, type Parts } from '../domain/parts.ts';
 import { BEAT, COMPUTER, FOLDER, older, PIECE, SILENT, WIRE } from '../domain/talk.ts';
 import type { Program, Running } from '../../shared/ports/program.ts';
 import type { Line, Over, Wire } from '../ports/wire.ts';
+import type { Answer, Presence } from '../../shared/ports/presence.ts';
 import { heard, type Heard } from './heard.ts';
 
-export type Serving = { clock: Clock; wire: Wire; program: Program; say(line: Safe): void; stopping?: boolean;
+export type Serving = { clock: Clock; wire: Wire; program: Program; presence: Presence; say(line: Safe): void; stopping?: boolean;
   /** Keeps the whole reason of a failure of a quiet profile, and says where: for this computer and for another one. */
   keepWhy(profile: string, reason: Safe, said: Safe): Promise<{ here: Safe; there: Safe }> };
 
 type Job = { stopped: boolean; finished: boolean; running: Running | null };
-type Link = { computer: Computer; line: Line | null; got: Heard | null; ready: boolean; last: number; beat: number; next: number; delay: number; jobs: Map<number, Job>; taken: boolean; toldTaken: boolean };
+type Link = { computer: Computer; line: Line | null; got: Heard | null; ready: boolean; last: number; beat: number; next: number; delay: number; jobs: Map<number, Job>; taken: boolean; toldTaken: boolean;
+  /** The question whether it runs that is on the way, and its answer until it is used. */
+  asking: Promise<void> | null; answer: Answer | null;
+  /** How often in a row it just said that it is there, and whether a line to it has ended. */
+  seen: number; ended: boolean; away: 'off' | 'needs there' | null; failed: string };
 
 const FIRST_DELAY = 1000;
 const MOST_DELAY = 15_000;
@@ -28,6 +33,10 @@ const AWAY = 10 * 60_000;
 const GRACE = 5000;
 /** How long a file that is just being saved is given before it is read again. */
 const SAVING = 500;
+/** How often a computer with a `there` is asked, and how long after its line ended: one that is going down still looks as if it ran. */
+const BETWEEN = 30_000;
+/** So it has to say this often that it is there, also the first time: `serve` may start while it goes down. */
+const ANSWERS = 2;
 
 /** What `status` on the asking computer says of `may`. */
 function allowed({ sites, scripts }: May): string {
@@ -105,6 +114,7 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
     link.jobs = new Map();
     link.line?.close();
     link.line = link.got = null;
+    link.asking = link.answer = null;
     link.ready = false;
   }
 
@@ -202,6 +212,16 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
     }
   }
 
+  /** For a computer with a `there`: what it said before the line ended counts for nothing. */
+  function doubt(link: Link) {
+    if (!link.computer.there) return;
+    link.asking = link.answer = null;
+    link.ended = true;
+    link.seen = 0;
+    // A desk that another `serve` took is left to it longer than that.
+    link.next = Math.max(link.next, clock.now() + BETWEEN);
+  }
+
   function lost(link: Link, { why, code, said = why }: Over) {
     const { name } = link.computer;
     if (link.taken) {
@@ -212,12 +232,45 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
     else if (said.includes('no command "listen"')) say(safe`update concierge on ${name}: it does not know "listen"`);
     else say(safe`the connection to ${name} ended: ${safeText(firstLine(why))}`);
     drop(link);
+    doubt(link);
+  }
+
+  function ask(link: Link) {
+    const asked: Promise<void> = at.presence.ask(link.computer).then((answer) => {
+      if (link.asking === asked) link.answer = answer;
+    });
+    link.asking = asked;
+  }
+
+  /** Whether the answer lets `ssh` start now. */
+  function heeds(link: Link, { is, failed = '' }: Answer): boolean {
+    const { name } = link.computer;
+    if (failed && failed !== link.failed) say(safe`${link.computer.there ? 'the "there" of' : 'the way to'} ${name} cannot be asked: ${safeText(failed)}`);
+    link.failed = failed;
+    if (is === 'there') {
+      link.away = null;
+      if (++link.seen >= (link.computer.there ? ANSWERS : 1)) return true;
+    } else {
+      // Where `ssh -G` itself failed, nothing is known of the way, and no `there` is asked for.
+      const away = is === 'gone' ? 'off' : failed ? null : 'needs there';
+      if (away && link.away !== away) say(away === 'off' ? safe`${name} is off` : safeText(needsThere(name)));
+      link.away = away;
+      link.seen = 0;
+    }
+    link.next = clock.now() + BETWEEN;
+    return false;
   }
 
   function step(link: Link) {
     const now = clock.now();
     if (!link.line) {
-      if (now < link.next) return;
+      const { answer } = link;
+      if (!answer) {
+        if (!link.asking && now >= link.next) ask(link);
+        return;
+      }
+      link.asking = link.answer = null;
+      if (!heeds(link, answer)) return;
       link.line = wire.reach(link.computer);
       link.got = heard(link.line);
       link.last = now;
@@ -237,28 +290,46 @@ export async function serve(at: Serving, beside: () => Promise<void> = async () 
     }
   }
 
-  const news = () => !!at.stopping || [...links.values()].some((one) => one.got?.news());
+  const news = () => !!at.stopping || [...links.values()].some((one) => one.got?.news() || one.answer !== null);
   while (!at.stopping) {
     // A computer that slept holds lines that nobody listens to any more.
-    if (clock.now() - tick >= SILENT) for (const link of links.values()) if (link.line) lost(link, { why: 'this computer slept', code: null });
+    if (clock.now() - tick >= SILENT) for (const link of links.values()) {
+      if (link.line) lost(link, { why: 'this computer slept', code: null });
+      else {
+        // An answer from before the sleep counts for nothing.
+        link.asking = link.answer = null;
+        link.seen = 0;
+      }
+    }
     tick = clock.now();
     await settings();
+    /** The computers whose line ends, or ended, with this look at the settings. */
+    const ended = new Set<string>();
     for (const [name, link] of links) {
       const now = computers.find((one) => one.name === name);
-      if (now && now.ssh === link.computer.ssh && now.command === link.computer.command) link.computer = now;
-      else { drop(link); links.delete(name); }
+      if (now && now.ssh === link.computer.ssh && now.command === link.computer.command && JSON.stringify(now.there) === JSON.stringify(link.computer.there)) link.computer = now;
+      else {
+        if (now && (link.line || link.ended)) ended.add(name);
+        drop(link);
+        links.delete(name);
+      }
     }
     for (const computer of computers) {
-      if (!links.has(computer.name)) links.set(computer.name, { computer, line: null, got: null, ready: false, last: 0, beat: 0, next: 0, delay: FIRST_DELAY, jobs: new Map(), taken: false, toldTaken: false });
+      if (links.has(computer.name)) continue;
+      const link: Link = { computer, line: null, got: null, ready: false, last: 0, beat: 0, next: 0, delay: FIRST_DELAY, jobs: new Map(), taken: false, toldTaken: false, asking: null, answer: null, seen: 0, ended: false, away: null, failed: '' };
+      if (ended.has(computer.name)) doubt(link);
+      links.set(computer.name, link);
     }
     for (const link of links.values()) step(link);
-    const connected = [...links.values()].filter((one) => one.ready).map((one) => one.computer.name);
+    const names = (which: (link: Link) => boolean) => [...links.values()].filter(which).map((one) => one.computer.name);
+    const noted = { connected: names((one) => one.ready), off: names((one) => one.away === 'off'), needsThere: names((one) => one.away === 'needs there') };
     // With no computer named, `status` asks for no note.
-    if (computers.length && JSON.stringify(connected) !== written) {
-      await program.note(connected);
-      written = JSON.stringify(connected);
+    if (computers.length && JSON.stringify(noted) !== written) {
+      await program.note(noted);
+      written = JSON.stringify(noted);
     }
-    await Promise.race([clock.wait(news, clock.now() + TICK), broke, ...running]);
+    const asked = [...links.values()].flatMap((one) => (one.asking && !one.answer ? [one.asking] : []));
+    await Promise.race([clock.wait(news, clock.now() + TICK), broke, ...running, ...asked]);
   }
   for (const link of links.values()) drop(link);
   await Promise.all(running);

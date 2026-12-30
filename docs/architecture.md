@@ -112,6 +112,10 @@ A fourth area, `src/far/`, carries a command to the computer with the browser an
 - What a script keeps, `memory` and the headers of a page, goes through a port `scripts/memory`, in `data/local/`, mode 700. `forget` takes it away with the profile.
 - The world gets a day that goes by, a script that fails for hours, a computer that sleeps, a `serve` that is killed between the alarm and its note, and a file that changes between the plan and the yes. What must hold: no change without a plan, no plan twice, the words of the plan are the words that went out, no two alarms for one fault but after such a kill, no two runs of one schedule at once, nothing saved is lost.
 
+## A computer that is off
+
+The port `shared/presence` answers for one computer: there, not there, or cannot be told. Its real side starts the person's command, and asks `ssh -G` whether the way there starts what is stopped. `far` asks it before each connection and `schedules` before each run that needs a computer. `far/wire` never starts `ssh` before the answer was "there". Nothing in the tests connects to OrbStack or starts it: the real side is tried with commands of the test, and with an `ssh -G` that the test stands in for.
+
 ## The law
 
 `.lawcheck/law.yaml` holds the table of the skill's example, without what Concierge has none of: screens, sets of real things, a port with no simulated side, and evals or clickers.

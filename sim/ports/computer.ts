@@ -75,7 +75,7 @@ export function makeComputer(made: { pace: Pace; site: Site; origin: string; els
     serving: null as number | null,
     scratched: 0,
     /** What `serve` wrote down, and by which process; and when the computer with the browser was last heard here. */
-    note: null as null | { pid: number; connected: string[] },
+    note: null as null | { pid: number; connected: string[]; off: string[]; needsThere: string[] },
     heard: null as null | { name: string; at: number },
     /** Starts the shipped program here, as `serve` does. */
     spawn: null as null | ((args: string[], heard: (to: 'out' | 'err', line: string) => void) => Child),

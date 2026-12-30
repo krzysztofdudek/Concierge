@@ -2,12 +2,30 @@
 import { lineReader } from '../../../src/far/domain/lines.ts';
 import type { Line, Over, Wire } from '../../../src/far/ports/wire.ts';
 import type { Computer } from '../computer.ts';
+import type { Answer } from '../../../src/shared/ports/presence.ts';
 
 type End = { computer: Computer; pid: number; take: ((message: Record<string, unknown>) => void) | null; tell: ((why: Over) => void) | null; came: string[]; over: Over | null; peer: End };
 
+export type Host = {
+  computer: Computer;
+  listen(command: string | null, line: Line): number | null;
+  refuses?: string;
+  off?: boolean;
+  /** Its `there` still says yes until then, though it is going down. */
+  answersUntil?: number;
+  /** Connecting to it starts it, and `ssh -G` shows so. */
+  starts?: boolean;
+  /** Its `there` does not come back. */
+  hangs?: boolean;
+};
+
 export type Net = {
   /** Computers by the word that `ssh` takes for them, with what starts `listen` there. */
-  hosts: Map<string, { computer: Computer; listen(command: string | null, line: Line): number | null; refuses?: string }>;
+  hosts: Map<string, Host>;
+  /** Every question whether a computer runs, and every time somebody connected to one that was off or going down. */
+  asked: string[];
+  asking: Map<string, Promise<Answer>>;
+  woken: string[];
   desks: Map<Computer, { pid: number; asker: (line: Line) => void }>;
   ends: Set<End>;
   /** Nothing gets through between computers, in either direction, and nothing says so. */
@@ -18,6 +36,9 @@ export type Net = {
 export function makeNet(): Net {
   const net: Net = {
     hosts: new Map(),
+    asked: [],
+    asking: new Map(),
+    woken: [],
     desks: new Map(),
     ends: new Set(),
     silent: false,
@@ -86,7 +107,8 @@ export function simulatedWire(computer: Computer, pid: number, net: Net, stdio: 
   return {
     reach({ ssh, command }) {
       const host = net.hosts.get(ssh);
-      const unreachable = !host || net.silent || host.computer.asleep;
+      if (host?.off) net.woken.push(`ssh ${ssh}, after it was switched off`);
+      const unreachable = !host || net.silent || host.computer.asleep || (host.off && !host.starts);
       const [near, far] = simulatedPair(net, { computer, pid }, { computer: host?.computer ?? computer, pid: 0 });
       const started = unreachable ? null : host.listen(command, far);
       if (started === null) {

@@ -39,10 +39,11 @@ function contract(side: string, make: (t: TestContext) => Side) {
     const { program, other, servingDies } = make(t);
     assert.equal(await other.noted(), null);
     assert.equal(await other.lastHeard(), null);
-    await program.note(['attic']);
-    assert.deepEqual(await other.noted(), { connected: ['attic'] });
-    await program.note([]);
-    assert.deepEqual(await other.noted(), { connected: [] });
+    const noted = { connected: ['attic'], off: ['cellar'], needsThere: ['shed'] };
+    await program.note(noted);
+    assert.deepEqual(await other.noted(), noted);
+    await program.note({ connected: [], off: [], needsThere: [] });
+    assert.deepEqual(await other.noted(), { connected: [], off: [], needsThere: [] });
     servingDies();
     assert.equal(await other.noted(), null);
     await other.hear('laptop', 5);

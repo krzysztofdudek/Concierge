@@ -156,6 +156,7 @@ changed: the list "Tools" (12) has the name "Spring"
 - **One alarm for one fault.** When a run fails, `serve` starts the command under `alarm`, with the name of the schedule and a folder as its last two arguments. In the folder lie the results, if there are any, and what the run said. The alarm counts as sent when its command ends with 0; until then it is tried again with the next failure, and for a resting schedule at the times it would have run. After that no second one goes out while the fault lasts. A run that works ends the fault. What the alarm does is the person's: start an agent, show a notice. It lives on by itself, and `serve` never ends it.
 - **What is a fault:** every end but 0 and 75, a run that something else ended, and one that lasts longer than an hour of the time the computer was awake. So is whatever keeps `serve` from starting a run or from writing down how it went: a full disk, a `result.json` that is not whole, a note of the schedules that cannot be written. It is a fault of that schedule alone, and `serve` and the other schedules go on. Where no folder could be made, the alarm's second argument is empty. A broken note counts as none: `serve` puts it aside and names it in its log. A script throws when a part that it must have did not come: `missing` alone is no fault. A busy browser (75) is none, unless twelve runs in a row found it busy.
 - After 3 or 4, signed out or refused, every schedule of that profile that asked the same site rests, and it is one fault with one alarm. `concierge schedules resume <profile>` lets them go on and closes the fault, and so does a `sign-in` in that profile that ended. Asking a site again and again after a no is what gets an account blocked.
+- **A schedule that needs another computer** says so with `"needs": "attic"`, a name out of `computers`. Before each run `serve` asks that computer's `there`. While it is not there, the run is left out: no fault, no alarm, and none that is open ends by it. When it is there again, the schedule runs once at its next moment, not once for each run that was left out. `schedules` says `waits: attic is off`. A schedule that names a computer which is not in `computers`, or one without `there`, is a fault of the settings. What was fetched meanwhile is the script's to keep: `memory` stands as the last good run left it.
 - `schedules` lists them, each with its last run, the next one, and whether a fault is open or it rests. `status` ends with 1 while one is open.
 - `serve` runs also when no other computer is named.
 
@@ -219,6 +220,16 @@ written: /home/you/.oma/concierge/data/results/2027-05-12 10.15.02 look-quotes.t
   ```
 
   `ssh` is the one word that the person types after `ssh`. `"command"` says where `concierge` lies there, when it is not in the usual places. A profile that is not in the list ends the command with 2, and the sentence names those that are.
+- **A computer that is switched off is left alone.** Some computers start as soon as somebody connects to them, such as a virtual machine that sleeps until it is needed. When the person has switched it off, Concierge must not bring it back.
+
+  ```json
+  { "computers": { "attic": { "ssh": "attic", "profiles": ["garden"], "there": ["/home/you/bin/attic-runs"] } } }
+  ```
+
+  - `there` is a command with its arguments that looks whether the computer runs, without starting it. It ends with 0 when it does. `serve` asks it before every connection, the first one too, and connects only when a second answer half a minute later says the same, because a computer that is just going down still looks as if it ran. After a line has ended it waits half a minute before it asks. So a `serve` that starts in those very seconds does not connect to it either. Any other end, or none within ten seconds, means that it is not there.
+  - A computer that is not there is asked for every half minute, and connected once two answers in a row say that it is. That is no fault: `status` names it as `attic is off` and ends as it would without it, and the log of `serve` has one line when it goes and one when it comes.
+  - Where the way to a computer is one that starts it, Concierge knows it by itself for OrbStack: `ssh -G`, which connects to nobody, names OrbStack's own program as the way. Then it connects only with a `there`, and without one `status`, which then ends with 1, and the log say that it is missing. A way through `ProxyJump` is not looked into.
+  - Without `there` every other computer is connected as before, unless its entry holds a key that is not known: it may be a `there` with a slip in it, so that computer is not connected.
 - **`may` says what a computer may ask,** when the profiles alone are too much.
 
   ```json
@@ -232,7 +243,7 @@ written: /home/you/.oma/concierge/data/results/2027-05-12 10.15.02 look-quotes.t
   - A star stands for the subdomains of a host, as in `to` of `call`, and never alone.
   - An address with a name or a password before its host is on no site. `--files` fetches from the sites alone, and names the other files as missing. A way that leads to a sign-in page on none of the sites ends with 3, and the page is not opened.
   - `--out`, `--most` and `--wait` are flags of Concierge and no arguments of a script, so they go as ever.
-  - A `may` that cannot be read, or holds another name than these two, lets that computer ask nothing. So does an entry of a computer with a key other than `ssh`, `command`, `profiles` and `may`. The log of `serve` and `status` on both computers say why.
+  - A `may` that cannot be read, or holds another name than these two, lets that computer ask nothing. So does an entry of a computer with a key other than `ssh`, `command`, `profiles`, `may` and `there`. The log of `serve` and `status` on both computers say why.
   - While `config.json` cannot be read, nothing that another computer asks is done. A file that is just being saved gets a second look after a moment.
   - A `serve` that was started before `may` came does not hand it over, so nothing it starts is done while `config.json` holds a `may`.
   - Without `may` everything is as before: the profiles, reading alone, scripts by name.

@@ -98,6 +98,8 @@ On the laptop it names who may ask, and for which profiles:
 
 The sites do not hold for a script, which opens what you or your agent wrote into it, nor for what a page loads for itself.
 
+A connection can start a computer that you switched off, as it does with a virtual machine in OrbStack. Give such a computer `there` in its entry, a command that ends with 0 while it runs and does not start it, such as `"there": ["/home/you/bin/attic-runs"]`, and `concierge serve` asks it before it connects. A schedule with `"needs": "attic"` is left out while the attic is off and runs once when it is back.
+
 ## What it will not do
 
 - **It reads unless you said yes.** A change goes through `write`. Elsewhere a click that would send something to the site is held back, unless the agent says that the request only reads. This stops a mistake. It does not stop an agent that wants to get round it.

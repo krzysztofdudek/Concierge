@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { carried, unmarked } from '../../../shared/domain/environment.ts';
 import type { Clock } from '../../../shared/ports/clock.ts';
-import type { Program, Running } from '../../ports/program.ts';
+import type { Noted, Program, Running } from '../../ports/program.ts';
 
 export type LocalOptions = {
   home: string;
@@ -103,12 +103,13 @@ export function localProgram({ home, user, command: [executable, ...before], clo
         },
       };
     },
-    async note(connected) {
-      keep(served, { pid: process.pid, start: startOf(process.pid), connected });
+    async note(computers) {
+      keep(served, { pid: process.pid, start: startOf(process.pid), ...computers });
     },
     async noted() {
-      const note = kept<{ pid: number; start: string; connected: string[] }>(served);
-      return note && startOf(note.pid) === note.start ? { connected: note.connected } : null;
+      const note = kept<{ pid: number; start: string } & Partial<Noted>>(served);
+      // A `serve` of an older version writes only who is connected.
+      return note && startOf(note.pid) === note.start ? { connected: note.connected ?? [], off: note.off ?? [], needsThere: note.needsThere ?? [] } : null;
     },
     async hear(name, at) {
       keep(heardFrom, { name, at });

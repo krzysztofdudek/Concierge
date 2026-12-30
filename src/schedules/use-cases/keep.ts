@@ -1,20 +1,23 @@
 // The part of `serve` that starts the learned scripts at their times.
-import { safe, asItIs, joined, type Safe } from '../../shared/domain/secrets.ts';
+import { safe, safeText, asItIs, joined, type Safe } from '../../shared/domain/secrets.ts';
 import { folderLabel } from '../../shared/domain/names.ts';
 import type { Clock } from '../../shared/ports/clock.ts';
 import type { Program, Running } from '../../shared/ports/program.ts';
 import type { ResultFolder, Results } from '../../shared/ports/results.ts';
 import type { Memory } from '../ports/memory.ts';
+import type { Presence } from '../../shared/ports/presence.ts';
 import { firstLine } from '../../shared/domain/refusal.ts';
 import { alarmed, begun, BUSY_WAIT_MIN, ended, faultOf, LONGEST_RUN_MS, nextRun, noState, settingsOf, stateOf, type Fault, type Schedule, type State } from '../domain/schedule.ts';
 import { readAndMend } from './state.ts';
 
-export type Keeping = { clock: Clock; results: Results; program: Program; schedules: Memory; say(line: Safe): void; stopping?: boolean };
+export type Keeping = { clock: Clock; results: Results; program: Program; presence: Presence; schedules: Memory; say(line: Safe): void; stopping?: boolean };
 
 /** How often `config.json` is read again. */
 const TICK = 60_000;
 /** How long a run has to end after it was told to. */
 const GRACE = 5000;
+/** How often a computer that a schedule waits for is asked. */
+const ASK_AGAIN = 30_000;
 
 type Job = { running: Running | null; over: Promise<void> };
 
@@ -25,6 +28,21 @@ export async function keepSchedules(at: Keeping): Promise<void> {
   const alarming = new Set<string>();
   let said = '';
   let finished = 0;
+  /** The schedules whose computer was not there, with the moment to ask again. */
+  const waits = new Map<string, number>();
+
+  /** Whether the computer that the schedule needs is there; a run that is left out is no fault and ends none. */
+  async function found({ name, needs }: Schedule): Promise<boolean> {
+    if (!needs) return true;
+    const answer = await at.presence.ask({ ssh: needs.name, there: needs.there });
+    if (answer.is === 'there') {
+      if (waits.delete(name)) say(safe`the schedule "${name}" goes on: ${needs.name} is there`);
+      return true;
+    }
+    if (!waits.has(name)) say(safe`the schedule "${name}" waits: ${needs.name} is off${answer.failed ? safe`, its "there" cannot be run: ${safeText(answer.failed)}` : safe``}`);
+    waits.set(name, clock.now() + ASK_AGAIN);
+    return false;
+  }
 
   /** What could not be written down yet. It counts meanwhile, so that a note that cannot be written sends no alarm twice. */
   let held: ((state: State) => State)[] = [];
@@ -178,15 +196,21 @@ export async function keepSchedules(at: Keeping): Promise<void> {
       const next = nextRun(schedule, state.runs[schedule.name]?.last ?? null, now);
       if (next > now) { until = Math.min(until, next); continue; }
       const open = faultOf(state, schedule);
-      const unnoted = await note((one) => begun(one, schedule.name, now));
+      const asked = schedule.needs ? waits.get(schedule.name) ?? 0 : 0;
+      if (asked > now && !open?.rests) { until = Math.min(until, asked); continue; }
       if (open?.rests) {
+        await note((one) => begun(one, schedule.name, now));
         // Nothing is asked; an alarm that has not arrived is tried again when the run would have failed.
         alarm(command, open.id, open);
         continue;
       }
       const job: Job = { running: null, over: Promise.resolve() };
       jobs.set(schedule.name, job);
-      job.over = run(schedule, job, command, unnoted).catch((e: unknown) => {
+      job.over = (async () => {
+        if (!(await found(schedule)) || at.stopping) return;
+        const started = clock.now();
+        await run(schedule, job, command, await note((one) => begun(one, schedule.name, started)));
+      })().catch((e: unknown) => {
         say(safe`the schedule "${schedule.name}": ${firstLine(e)}`); // a fault here ends neither `serve` nor the others
       }).then(() => { jobs.delete(schedule.name); finished++; });
     }

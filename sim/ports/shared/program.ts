@@ -36,13 +36,15 @@ export const simulatedProgram = (computer: Computer, pid: number): Program => ({
       },
     };
   },
-  async note(connected) {
+  async note(computers) {
     await computer.gate(pid);
-    computer.note = { pid, connected: [...connected] };
+    computer.note = { pid, ...structuredClone(computers) };
   },
   async noted() {
     await computer.gate(pid);
-    return computer.note && !computer.dead.has(computer.note.pid) ? { connected: [...computer.note.connected] } : null;
+    if (!computer.note || computer.dead.has(computer.note.pid)) return null;
+    const { pid: _, ...rest } = computer.note;
+    return structuredClone(rest);
   },
   async hear(name, at) {
     await computer.gate(pid);
